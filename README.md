@@ -546,13 +546,13 @@ its height is the only capture region — a press must land inside the band to
 take over the gesture, so 40 px is chosen to cover a finger resting on the
 screen border; the corner reserves keep the band from preempting page back,
 menu, and action buttons. A downward swipe of more than 48 px from the top of any stable page
-opens it; while the surface is open the capture band is disabled, and clicking
-the scrim (outside the card), edge-back, ordinary navigation or a single click
+opens it; while the surface is open the capture band is disabled, and tapping
+the top or side margin, edge-back, ordinary navigation or a single click
 on HOME all close it.
 
 Transition: when opening, the card slides in from above the screen to its final
 position and the scrim fades from fully transparent to `CC_SCRIM_OPA` in step;
-closing by clicking the scrim plays the reverse. Both are 180 ms and are driven by the same progress animation for card offset
+closing by tapping a margin plays the reverse. Both are 180 ms and are driven by the same progress animation for card offset
 and scrim opacity, so they never drift apart. The surface counts
 as invisible as soon as the exit starts (`is_visible()` returns false and the
 capture band stays disabled), and the objects are hidden and the capture band
@@ -591,15 +591,14 @@ lands on the already-stored level sends nothing, and a refused level is never
 stored.
 Wi-Fi and Bluetooth tiles keep the circular icon base and the shared tri-state
 color — off `INK_SOFT` / enabled but not connected `AMBER` / connected `MINT` —
-and the base uses the corresponding tint. The panel keeps a fixed viewport
-height of `display_height - CC_CARD_MARGIN - CC_CARD_BOTTOM_RESERVE`; on a
-448 px display this is 392 px and leaves a transparent 48 px strip between the
-panel and the screen edge. Missing bridges only remove their rows from the page.
+and the base uses the corresponding tint. The opaque sheet covers the entire
+display. Its scroll viewport is inset 8 px at the top and sides and ends above
+a 48 px bottom gesture area. Missing bridges only remove their rows from the page.
 Gestures over the header, controls, actions and cards propagate through the
 passive page to the panel's one vertical scroller. The system shortcuts and
 power actions remain first, and active App cards follow them in
 `launcher_order` as the final section.
-The transparent strip outside the panel is a direct drag-to-dismiss surface:
+The bottom gesture area has a centered grip and moves with the sheet:
 dragging it upward moves the whole surface with the finger, releasing before 48 px
 rebounds, and releasing after 48 px closes with the normal exit animation. When
 the page has reached its hard bottom, a new upward swipe of at least 48 px also

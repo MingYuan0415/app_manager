@@ -46,10 +46,8 @@
  * header/action controls in layers/apps/common/src/app_ui.c. */
 #define CC_BAND_CONTROL_RESERVE_PX 76
 #define CC_BAND_TRIGGER_PX   48
-#define CC_CARD_MARGIN       8
-/* The transparent strip below the sheet is both the direct drag-to-dismiss
- * handle and the visible page context around the modal surface. */
-#define CC_CARD_BOTTOM_RESERVE 48
+#define CC_CONTENT_INSET     8
+#define CC_DISMISS_STRIP_H   48
 /* One vertical page holds every section. The header and action buttons scroll
  * with the controls and App cards instead of forming a fixed inner viewport. */
 #define CC_PANEL_PAD         16
@@ -142,6 +140,7 @@ typedef struct app_manager_control_center
     app_manager_control_center_ops_t ops;
     lv_obj_t *band;
     lv_obj_t *root;
+    lv_obj_t *sheet;
     lv_obj_t *panel;
     lv_obj_t *page;
     lv_obj_t *dismiss_strip;
@@ -180,7 +179,6 @@ typedef struct app_manager_control_center
      * value does not write the codec and the key a second time. */
     uint8_t volume_persisted;
     bool volume_persisted_valid;
-    int32_t card_height;
     bool dismiss_latched;
     lv_obj_t *wifi_button;
     lv_obj_t *wifi_icon;
@@ -315,13 +313,8 @@ static void _cc_radio_paint(lv_obj_t *icon, app_manager_radio_state_t state)
     }
 }
 
-static int32_t _cc_panel_offscreen_y(void)
-{
-    return -(s_cc.card_height + CC_CARD_MARGIN);
-}
-
 /* One progress value drives both halves of the transition: the card travels
- * between the off-screen start and its resting margin while the scrim crosses
+ * between the off-screen start and the screen origin while the scrim crosses
  * the same 0..100 range, so the two never drift apart. */
 static void _cc_anim_apply(int32_t progress)
 {
@@ -333,11 +326,9 @@ static void _cc_anim_apply(int32_t progress)
     {
         progress = CC_ANIM_PROGRESS_MAX;
     }
-    if (s_cc.panel != NULL)
+    if (s_cc.sheet != NULL)
     {
-        const int32_t hidden_y = _cc_panel_offscreen_y();
-        lv_obj_set_y(s_cc.panel,
-                     hidden_y + (CC_CARD_MARGIN - hidden_y) * progress /
+        lv_obj_set_y(s_cc.sheet, -s_cc.height + s_cc.height * progress /
                      CC_ANIM_PROGRESS_MAX);
     }
     if (s_cc.root != NULL)
@@ -421,7 +412,7 @@ static void _cc_reset_gesture(void)
     s_cc.page_started_at_bottom = false;
     s_cc.page_scroll_tracking = false;
     s_cc.strip_press_y = 0;
-    s_cc.strip_base_y = CC_CARD_MARGIN;
+    s_cc.strip_base_y = 0;
     s_cc.strip_dragging = false;
     s_cc.dismiss_latched = false;
 }
@@ -486,13 +477,7 @@ static void _cc_close_animated(void)
 
 static int32_t _cc_progress_from_y(int32_t y)
 {
-    const int32_t hidden_y = _cc_panel_offscreen_y();
-    const int32_t span = CC_CARD_MARGIN - hidden_y;
-    if (span <= 0)
-    {
-        return CC_ANIM_PROGRESS_MAX;
-    }
-    int32_t progress = (y - hidden_y) * CC_ANIM_PROGRESS_MAX / span;
+    int32_t progress = (y + s_cc.height) * CC_ANIM_PROGRESS_MAX / s_cc.height;
     if (progress < 0)
     {
         progress = 0;
@@ -613,7 +598,7 @@ static void _cc_dismiss_strip_event(lv_event_t *event)
     if (code == LV_EVENT_PRESSED)
     {
         s_cc.strip_press_y = point.y;
-        s_cc.strip_base_y = lv_obj_get_y(s_cc.panel);
+        s_cc.strip_base_y = lv_obj_get_y(s_cc.sheet);
         s_cc.strip_dragging = true;
         return;
     }
@@ -624,15 +609,14 @@ static void _cc_dismiss_strip_event(lv_event_t *event)
     if (code == LV_EVENT_PRESSING)
     {
         const int32_t moved = s_cc.strip_press_y - point.y;
-        const int32_t hidden_y = _cc_panel_offscreen_y();
         int32_t y = s_cc.strip_base_y - moved;
-        if (y > CC_CARD_MARGIN)
+        if (y > 0)
         {
-            y = CC_CARD_MARGIN;
+            y = 0;
         }
-        else if (y < hidden_y)
+        else if (y < -s_cc.height)
         {
-            y = hidden_y;
+            y = -s_cc.height;
         }
         _cc_anim_apply(_cc_progress_from_y(y));
         return;
@@ -643,7 +627,7 @@ static void _cc_dismiss_strip_event(lv_event_t *event)
     }
 
     s_cc.strip_dragging = false;
-    const int32_t progress = _cc_progress_from_y(lv_obj_get_y(s_cc.panel));
+    const int32_t progress = _cc_progress_from_y(lv_obj_get_y(s_cc.sheet));
     const bool dismiss = code == LV_EVENT_RELEASED &&
                          s_cc.strip_press_y - point.y >= CC_DISMISS_DRAG_PX;
     if (dismiss)
@@ -661,7 +645,7 @@ static void _cc_dismiss_strip_event(lv_event_t *event)
     }
 }
 
-static void _cc_root_event(lv_event_t *event)
+static void _cc_sheet_event(lv_event_t *event)
 {
     if (lv_event_get_code(event) != LV_EVENT_CLICKED ||
             lv_event_get_target(event) != lv_event_get_current_target(event) ||
@@ -1352,14 +1336,6 @@ static lv_obj_t *_cc_level_row(lv_obj_t *parent, uint32_t image_id,
     return row;
 }
 
-/* The whole surface is one long page. Keeping the viewport at the maximum
- * usable height gives every section the same scroll owner; short pages simply
- * have no scroll travel. */
-static int32_t _cc_panel_height(void)
-{
-    return s_cc.height - CC_CARD_MARGIN - CC_CARD_BOTTOM_RESERVE;
-}
-
 static size_t _cc_collect_active_cards(cc_card_candidate_t *active)
 {
     cc_card_candidate_t candidates[CC_CARD_SLOT_MAX];
@@ -1416,16 +1392,6 @@ static bool _cc_cards_match(const cc_card_candidate_t *active, size_t count)
     return true;
 }
 
-static void _cc_apply_panel_height(void)
-{
-    if (s_cc.panel == NULL)
-    {
-        return;
-    }
-    s_cc.card_height = _cc_panel_height();
-    lv_obj_set_height(s_cc.panel, s_cc.card_height);
-}
-
 static void _cc_update_card_section(void)
 {
     if (s_cc.card_section != NULL && lv_obj_is_valid(s_cc.card_section))
@@ -1457,7 +1423,6 @@ static void _cc_clear_cards(void)
     s_cc.active_card_count = 0U;
     s_cc.mounted_card_count = 0U;
     _cc_update_card_section();
-    _cc_apply_panel_height();
 }
 
 static void _cc_refresh_cards(void)
@@ -1566,7 +1531,6 @@ static void _cc_retry_cards(void)
     if (changed)
     {
         _cc_update_card_section();
-        _cc_apply_panel_height();
         _cc_refresh_cards();
     }
 }
@@ -1602,13 +1566,12 @@ static void _cc_sync_cards(void)
         (void)_cc_mount_card_slot(slot, index);
     }
     _cc_update_card_section();
-    _cc_apply_panel_height();
     _cc_refresh_cards();
 }
 
 static void _cc_build(void)
 {
-    const int32_t panel_w = s_cc.width - 2 * CC_CARD_MARGIN;
+    const int32_t panel_w = s_cc.width - 2 * CC_CONTENT_INSET;
     const int32_t inner_w = panel_w - 2 * CC_PANEL_PAD;
     const bool has_wifi = s_cc.ops.get_wifi != NULL;
     const bool has_bt = s_cc.ops.get_bluetooth != NULL;
@@ -1619,15 +1582,21 @@ static void _cc_build(void)
     const bool has_volume = s_cc.ops.get_volume != NULL &&
                             s_cc.ops.set_volume != NULL;
 
-    lv_obj_t *panel = lv_obj_create(s_cc.root);
+    s_cc.sheet = lv_obj_create(s_cc.root);
+    lv_obj_remove_style_all(s_cc.sheet);
+    lv_obj_set_size(s_cc.sheet, s_cc.width, s_cc.height);
+    lv_obj_set_style_bg_color(s_cc.sheet, lv_color_hex(APP_THEME_COLOR_SHEET), 0);
+    lv_obj_set_style_bg_opa(s_cc.sheet, LV_OPA_COVER, 0);
+    lv_obj_set_scrollable(s_cc.sheet, false);
+    lv_obj_set_press_lock(s_cc.sheet, false);
+    lv_obj_add_event_cb(s_cc.sheet, _cc_sheet_event, LV_EVENT_CLICKED, NULL);
+
+    lv_obj_t *panel = lv_obj_create(s_cc.sheet);
     s_cc.panel = panel;
     lv_obj_remove_style_all(panel);
-    lv_obj_set_pos(panel, CC_CARD_MARGIN, CC_CARD_MARGIN);
-    lv_obj_set_width(panel, panel_w);
-    _cc_apply_panel_height();
-    lv_obj_set_style_bg_color(panel, lv_color_hex(APP_THEME_COLOR_SHEET), 0);
-    lv_obj_set_style_bg_opa(panel, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(panel, 28, 0);
+    lv_obj_set_pos(panel, CC_CONTENT_INSET, CC_CONTENT_INSET);
+    lv_obj_set_size(panel, panel_w,
+                    s_cc.height - CC_CONTENT_INSET - CC_DISMISS_STRIP_H);
     lv_obj_set_style_pad_all(panel, 0, 0);
     lv_obj_set_style_border_width(panel, 0, 0);
     lv_obj_set_style_shadow_width(panel, 0, 0);
@@ -1829,13 +1798,10 @@ static void _cc_build(void)
     lv_obj_set_clickable(s_cc.cards, false);
     lv_obj_set_hidden(s_cc.cards, true);
 
-    /* The bottom reserve is a transparent, independently interactive grab
-     * surface. It owns deliberate drag-to-dismiss without stealing gestures
-     * from the panel's page scroll. */
-    s_cc.dismiss_strip = lv_obj_create(s_cc.root);
+    s_cc.dismiss_strip = lv_obj_create(s_cc.sheet);
     lv_obj_remove_style_all(s_cc.dismiss_strip);
-    lv_obj_set_pos(s_cc.dismiss_strip, 0, s_cc.height - CC_CARD_BOTTOM_RESERVE);
-    lv_obj_set_size(s_cc.dismiss_strip, s_cc.width, CC_CARD_BOTTOM_RESERVE);
+    lv_obj_set_pos(s_cc.dismiss_strip, 0, s_cc.height - CC_DISMISS_STRIP_H);
+    lv_obj_set_size(s_cc.dismiss_strip, s_cc.width, CC_DISMISS_STRIP_H);
     lv_obj_set_style_bg_opa(s_cc.dismiss_strip, LV_OPA_TRANSP, 0);
     lv_obj_set_clickable(s_cc.dismiss_strip, true);
     lv_obj_set_press_lock(s_cc.dismiss_strip, true);
@@ -1843,6 +1809,16 @@ static void _cc_build(void)
     lv_obj_set_scroll_chain(s_cc.dismiss_strip, false);
     lv_obj_add_event_cb(s_cc.dismiss_strip, _cc_dismiss_strip_event,
                         LV_EVENT_ALL, NULL);
+
+    lv_obj_t *grip = lv_obj_create(s_cc.dismiss_strip);
+    lv_obj_remove_style_all(grip);
+    lv_obj_set_size(grip, 40, 4);
+    lv_obj_center(grip);
+    lv_obj_set_style_radius(grip, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(grip, lv_color_hex(APP_THEME_COLOR_INK_FAINT), 0);
+    lv_obj_set_style_bg_opa(grip, LV_OPA_COVER, 0);
+    lv_obj_set_scrollable(grip, false);
+    lv_obj_set_clickable(grip, false);
 
     /* This has to be a sibling above the panel: LVGL recursively resolves
      * clickable children, so press-locking the card container cannot stop a
@@ -2086,7 +2062,6 @@ esp_err_t app_manager_control_center_init(void *display, void *touch)
     lv_obj_set_style_bg_color(s_cc.root, lv_color_hex(APP_THEME_COLOR_SCRIM), 0);
     lv_obj_set_style_bg_opa(s_cc.root, CC_SCRIM_OPA, 0);
     lv_obj_set_scrollable(s_cc.root, false);
-    lv_obj_add_event_cb(s_cc.root, _cc_root_event, LV_EVENT_CLICKED, NULL);
 
     /* Contents are built lazily on first show: app_manager_get_image() only
      * resolves after app_manager_init() reaches APP_ADAPTER_READY. */
