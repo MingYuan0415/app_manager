@@ -1,6 +1,7 @@
 #include "host_control_port.h"
 #include "app_manager.h"
 #include "app_manager_config.h"
+#include "app_manager_charging.h"
 #include "../../src/app_manager_control.h"
 #include "../../src/app_manager_navigation.h"
 #include "../../src/app_manager_pm_internal.h"
@@ -32,6 +33,7 @@ static atomic_int s_brightness_restore_count;
 static atomic_int s_standby_request_count;
 static atomic_int s_standby_cancel_count;
 static atomic_bool s_standby_allowed;
+static bool s_charging_key_owned;
 static atomic_int s_ui_post_count;
 static atomic_int s_run_home_count;
 static atomic_int s_home_nav_recents_count;
@@ -299,6 +301,14 @@ esp_err_t app_manager_ui_post(void (*callback)(void *), void *arg)
 bool app_manager_is_initialized(void)
 {
     return true;
+}
+
+bool app_manager_charging_handle_key(app_manager_key_t key,
+                                     app_manager_key_event_t event)
+{
+    (void)key;
+    (void)event;
+    return s_charging_key_owned;
 }
 
 esp_err_t app_manager_ui_call(app_manager_ui_call_fn callback, void *arg,
@@ -766,6 +776,7 @@ static void _reset_mocks(void)
     atomic_store(&s_input_unregister_entered, false);
     s_startup_touch_enabled = false;
     atomic_store(&s_logical_touch_enabled, false);
+    s_charging_key_owned = false;
 }
 
 int main(void)
@@ -806,6 +817,15 @@ int main(void)
     assert(s_input_callback != NULL);
     assert(app_manager_pm_get_state() == APP_MANAGER_PM_ACTIVE);
     assert(app_manager_screen_get_brightness() == 255);
+
+    /* The charging surface's key ownership is checked before PM command
+     * admission: an owned POWER click must not reach the screen-off policy. */
+    s_charging_key_owned = true;
+    assert(app_manager_input_inject(APP_MANAGER_KEY_POWER,
+                                    APP_MANAGER_KEY_EVENT_CLICK) == ESP_OK);
+    usleep(100000);
+    assert(app_manager_pm_get_state() == APP_MANAGER_PM_ACTIVE);
+    s_charging_key_owned = false;
 
     _reset_transition_trace();
     assert(app_manager_pm_request_screen_off() == ESP_OK);

@@ -480,6 +480,16 @@ typedef enum
     APP_MANAGER_PM_STANDBY, /**< Light sleep committed. */
 } app_manager_pm_state_t;
 
+/** @brief One power snapshot consumed by the system charging surface. */
+typedef struct app_manager_charging_info
+{
+    uint16_t battery_voltage_mv; /**< Battery voltage in millivolts. */
+    int8_t battery_percent;      /**< Battery percentage, or -1 when unknown. */
+    bool is_charging;            /**< Whether charging is active. */
+    bool is_vbus_connected;      /**< Whether external VBUS is present. */
+    bool valid;                  /**< Whether the remaining fields are current. */
+} app_manager_charging_info_t;
+
 /* ── app_manager_config_t 前向声明（完整定义在 app_manager_config.h，仅 main 用） ── */
 
 struct app_manager_config;

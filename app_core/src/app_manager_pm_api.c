@@ -4,6 +4,7 @@
 #endif
 
 #include "app_manager.h"
+#include "app_manager_charging.h"
 #include "app_manager_control.h"
 #include "app_manager_display.h"
 #include "app_manager_pm_internal.h"
@@ -144,6 +145,13 @@ esp_err_t app_manager_input_inject(app_manager_key_t key,
             event > APP_MANAGER_KEY_EVENT_DOUBLE_CLICK)
     {
         return ESP_ERR_INVALID_ARG;
+    }
+    /* The charging surface owns the complete physical key sequence while it
+     * is visible; swallowing only DOWN would let the trailing CLICK reach the
+     * PM policy and turn the screen off or navigate. */
+    if (app_manager_charging_handle_key(key, event))
+    {
+        return ESP_OK;
     }
     control_command_t command =
     {

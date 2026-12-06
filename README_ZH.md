@@ -45,6 +45,7 @@ Page Screen 始终通过既有导航动画完成切换，不参与实时跟手�
 | `app_core/src/app_manager_mailbox.c` | 任意任务到 UI worker 的固定容量 dispatcher |
 | `app_core/src/app_manager_lvgl_adapter.c` | LVGL、显示、触摸、字体、资源和 suspend/resume 事务 |
 | `app_core/src/app_manager_task_switcher.c` | Sys Layer 系统任务切换器：纵向任务栈、逐行关闭（按钮或左滑）、二次确认全部清除、设备内存概览与生命周期协作 |
+| `app_core/src/app_manager_charging.c` | Sys Layer 充电表面：功率快照边沿锁存、百分比刷新、完整物理键所有权与屏幕休眠处理 |
 | `app_core/src/app_manager_pm*.c` | app-control、输入合并、显示 PM 和 system standby 协作 |
 | `app_core/linker.lf` | 保留唯一的 App descriptor 链接段 |
 | `app_core/tests/host/` | model、registry、gateway、lifecycle、mailbox、PM 和 adapter 测试 |
@@ -523,6 +524,33 @@ bool      app_manager_pm_is_standby_supported(void);
 配置的待机延时；任何用户活动或唤醒都会取消该意图。不支持待机的产品上该接口返回
 `ESP_ERR_NOT_SUPPORTED`，调用方必须先通过 `app_manager_pm_is_standby_supported()`
 隐藏待机控件。
+
+### 7.4 充电表面
+
+充电表面是 app-manager 的系统级界面（`app_manager_charging.c`），不属于任何 App 或
+Page。只有在收到有效充电快照时才在 LVGL Sys Layer 创建一个不透明的全屏表面。该表面与
+模态 sheet 一样标记 `user flag 1`，因此边缘返回手势不会捕获其上的按压；触摸按压会立即
+关闭表面。它唯一的动效是内容列 120 ms 的不透明度淡入，满足解析后的 `micro` 动效预算。
+
+输入所有权覆盖完整的物理按键序列。表面可见时，首个 DOWN/CLICK/LONG_PRESS 由 App
+Manager 消费并投递关闭；后续 UP 与 CLICK 也一并消费，因此关闭后 POWER 不会关屏、
+HOME 不会导航；长按会消费其后的 UP 而不产生 click。
+
+功率桥在 publisher task 调用 `app_manager_charging_update(info)`。初始化后的第一条有效
+充电快照即视为上升沿，即使设备开机时已经在充电。每个充电会话只显示一次；用户关闭后
+锁存到充电状态下降并再次上升。表面可见时，后续快照原地更新百分比；未知百分比
+（`battery_percent < 0`）显示为 `--`，不伪装成 `0%`。无效快照（`valid == false`）保持
+最后一次有效的充电状态，不因 PMU 的瞬时采样失败而隐藏表面。Screen suspend 会隐藏表面
+并取消已排队的 UI 操作，但不清除会话锁存，因此唤醒时不会重放。若挂起期间屏幕唤醒请求
+被拒绝，会话保持锁存，后续充电快照会先重试唤醒再显示表面。deinit 在 LVGL worker 上
+删除表面树后再进行 presentation teardown。
+
+```c
+esp_err_t app_manager_charging_update(const app_manager_charging_info_t *info);
+```
+
+充电表面使用 app-manager 主题图 `0x57D0`（96 x 96 px）；产品图片表缺失时回退到
+`LV_SYMBOL_CHARGE`。
 
 ## 8. 统一导航 Gateway
 

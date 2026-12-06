@@ -62,6 +62,7 @@ local refactor:
 | `app_core/src/app_manager_mailbox.c` | fixed-capacity dispatcher from any task to the UI worker |
 | `app_core/src/app_manager_lvgl_adapter.c` | LVGL, display, touch, font, resource and suspend/resume transactions |
 | `app_core/src/app_manager_task_switcher.c` | Sys Layer system task switcher: vertical task stack, per-row close (button or swipe left), confirmed clear all, device memory overview and lifecycle cooperation |
+| `app_core/src/app_manager_charging.c` | Sys Layer charging surface: power-snapshot edge latch, percentage refresh, complete physical-key ownership and screen-suspend handling |
 | `app_core/src/app_manager_pm*.c` | app-control, input merging, display PM and system standby cooperation |
 | `app_core/linker.lf` | retains the single App descriptor link section |
 | `app_core/tests/host/` | model, registry, gateway, lifecycle, mailbox, PM and adapter tests |
@@ -690,6 +691,44 @@ immediately after the screen turns off, without waiting for the configured
 standby delay; any user activity or wake cancels that intent. On a product
 without standby support it returns `ESP_ERR_NOT_SUPPORTED`, and callers must
 hide standby controls using `app_manager_pm_is_standby_supported()`.
+
+### 7.4 Charging Surface
+
+The charging surface is a system-level interface of the app-manager
+(`app_manager_charging.c`) and belongs to no App or Page. It creates one opaque
+full-screen surface on the LVGL Sys Layer only when a valid charging snapshot
+arrives. The surface is marked with the same `user flag 1` modal barrier used
+by modal sheets, so an edge-back gesture cannot capture a press over it; a
+touch press dismisses it immediately. Its only motion is a 120 ms opacity
+fade-in of the content column, within the resolved `micro` motion budget.
+
+Input ownership covers the complete physical key sequence. On the first
+DOWN/CLICK/LONG_PRESS while the surface is visible, App Manager consumes the
+event and posts the dismiss. The following UP and CLICK are also consumed, so
+POWER cannot turn the screen off and HOME cannot navigate after dismissing the
+surface; a long press consumes its trailing UP without producing a click.
+
+The power bridge calls `app_manager_charging_update(info)` from the publisher
+task. The first valid charging snapshot after initialization is treated as a
+rising edge even when the device booted while already charging. The surface is
+shown once per charging session; dismissal is latched until the charging state
+falls and rises again. While visible, later snapshots update the percentage in
+place; an unknown percentage (`battery_percent < 0`) renders as `--` rather
+than a false `0%`. An invalid snapshot (`valid == false`) keeps the last valid
+charging state latched instead of hiding the surface on a transient PMU sample
+failure. Screen suspend hides the surface and cancels queued UI work without
+clearing the session latch, so a wake does not replay it. If a screen-resume
+request is rejected while suspended, the session stays latched and later
+charging snapshots retry the resume before showing the surface. Deinit runs on
+the LVGL worker and deletes the surface tree before presentation teardown.
+
+```c
+esp_err_t app_manager_charging_update(const app_manager_charging_info_t *info);
+```
+
+`app_manager_charging.c` uses the app-manager theme image `0x57D0` at 96 x
+96 px and falls back to `LV_SYMBOL_CHARGE` when the product image table omits
+it.
 
 ## 8. Unified Navigation Gateway
 

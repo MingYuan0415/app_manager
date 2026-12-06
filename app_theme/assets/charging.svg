@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- MicroTech app-manager system glyph: charging battery, 96 px export. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" fill="none">
+  <rect x="20" y="20" width="56" height="66" rx="13" stroke="#EAF0F2" stroke-width="5"/>
+  <rect x="38" y="11" width="20" height="8" rx="3" fill="#EAF0F2"/>
+  <path d="M53 32L35 55h10l-3 17 18-23H50z" fill="#EAF0F2"/>
+</svg>

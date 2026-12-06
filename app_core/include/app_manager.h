@@ -209,6 +209,22 @@ esp_err_t app_manager_control_center_set_enabled(bool enabled);
  */
 bool app_manager_control_center_is_enabled(void);
 
+/**
+ * @brief Feed one power snapshot to the system charging surface.
+ *
+ * The surface is a Sys Layer interface owned by App Manager. The first valid
+ * charging snapshot after initialization is treated as a rising edge even if
+ * the device booted while already charging. Repeated charging snapshots update
+ * the displayed percentage without showing the surface again after dismissal.
+ * A falling edge resets the once-per-session latch.
+ *
+ * @param info is copied; info->valid false is ignored and the last valid
+ *             charging state remains latched (fail-static).
+ * @return ESP_OK when applied, otherwise an ESP-IDF error.
+ * @note Safe from any task; the call does not block on LVGL.
+ */
+esp_err_t app_manager_charging_update(const app_manager_charging_info_t *info);
+
 /* ── 页面私有内存（handler 内使用） ── */
 
 /**

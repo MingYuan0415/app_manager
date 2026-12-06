@@ -140,6 +140,7 @@ function(add_adapter_test name target buffer_height diagnostics os_none)
         test_adapter.c
         task_switcher_stub.c
         control_center_stub.c
+        charging_stub.c
         "${APP_CORE_DIR}/src/app_manager_lvgl_adapter.c"
     )
     if(NOT diagnostics)

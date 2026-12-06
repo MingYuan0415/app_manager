@@ -1,0 +1,699 @@
+#define DBG_TAG "app_charging"
+#include "mt_log.h"
+
+#include "app_manager.h"
+#include "app_manager_charging.h"
+#include "app_manager_mailbox.h"
+#include "app_theme_colors.h"
+
+#include <stdatomic.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+/* A single short opacity transition is enough to make the surface appear; the
+ * resolved panel profile is micro motion with a 150 ms budget. */
+#define CHARGING_FADE_MS       120U
+#define CHARGING_ICON_SIZE     96
+#define CHARGING_CONTENT_GAP   12
+
+typedef struct app_manager_charging_state
+{
+    atomic_bool initialized;
+    atomic_bool visible;
+    atomic_bool last_charging;
+    atomic_bool session_shown;
+    atomic_bool refresh_pending;
+    atomic_bool resume_pending;
+    atomic_uint generation;
+    atomic_int percent;
+    /* Index 0 is HOME, index 1 is POWER. */
+    atomic_bool key_owned[2];
+    atomic_bool key_long[2];
+
+    /* LVGL worker only. */
+    lv_obj_t *overlay;
+    lv_obj_t *container;
+    lv_obj_t *percent_label;
+} app_manager_charging_state_t;
+
+static app_manager_charging_state_t s_charging;
+
+static void _charging_touch_event(lv_event_t *event);
+
+static void _charging_set_label_text(lv_obj_t *label, const char *text)
+{
+    if (label == NULL || text == NULL)
+    {
+        return;
+    }
+    const char *current = lv_label_get_text(label);
+    if (current == NULL || strcmp(current, text) != 0)
+    {
+        lv_label_set_text(label, text);
+    }
+}
+
+static void _charging_update_percent(void)
+{
+    if (s_charging.percent_label == NULL)
+    {
+        return;
+    }
+
+    const int percent = atomic_load_explicit(&s_charging.percent,
+        memory_order_acquire);
+    if (percent < 0 || percent > 100)
+    {
+        _charging_set_label_text(s_charging.percent_label, "--");
+        return;
+    }
+
+    char text[16];
+    (void)snprintf(text, sizeof(text), "%d%%", percent);
+    _charging_set_label_text(s_charging.percent_label, text);
+}
+
+static void _charging_fade_exec(void *object, int32_t progress)
+{
+    lv_obj_set_style_opa((lv_obj_t *)object,
+                         (lv_opa_t)((progress * LV_OPA_COVER) / 100), 0);
+}
+
+static void _charging_start_fade_in(void)
+{
+    lv_anim_t animation;
+    lv_anim_init(&animation);
+    lv_anim_set_var(&animation, s_charging.container);
+    lv_anim_set_values(&animation, 0, 100);
+    lv_anim_set_duration(&animation, CHARGING_FADE_MS);
+    lv_anim_set_path_cb(&animation, lv_anim_path_ease_out);
+    lv_anim_set_exec_cb(&animation, _charging_fade_exec);
+    if (lv_anim_start(&animation) == NULL)
+    {
+        _charging_fade_exec(s_charging.container, 100);
+    }
+}
+
+static lv_obj_t *_charging_create_icon(lv_obj_t *parent)
+{
+    const lv_image_dsc_t *image = NULL;
+    if (app_manager_get_image(APP_MANAGER_CHARGING_IMAGE_ID, &image) ==
+            ESP_OK && image != NULL)
+    {
+        lv_obj_t *icon = lv_image_create(parent);
+        if (icon == NULL)
+        {
+            return NULL;
+        }
+        lv_obj_set_size(icon, CHARGING_ICON_SIZE, CHARGING_ICON_SIZE);
+        lv_image_set_src(icon, image);
+        lv_obj_set_style_image_recolor(icon,
+                                       lv_color_hex(APP_THEME_COLOR_AZURE), 0);
+        lv_obj_set_style_image_recolor_opa(icon, LV_OPA_COVER, 0);
+        lv_obj_set_clickable(icon, false);
+        lv_obj_set_scrollable(icon, false);
+        return icon;
+    }
+
+    /* The host test image table is empty and a product may omit the resource;
+     * keep a visible fallback instead of leaving an empty icon slot. */
+    lv_obj_t *symbol = lv_label_create(parent);
+    if (symbol == NULL)
+    {
+        return NULL;
+    }
+    lv_obj_set_size(symbol, CHARGING_ICON_SIZE, CHARGING_ICON_SIZE);
+    lv_obj_set_style_pad_all(symbol, 0, 0);
+    const int32_t line_height = lv_font_get_line_height(LV_FONT_DEFAULT);
+    lv_obj_set_style_pad_top(symbol,
+                             line_height < CHARGING_ICON_SIZE ?
+                             (CHARGING_ICON_SIZE - line_height) / 2 : 0, 0);
+    lv_obj_set_style_text_align(symbol, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_font(symbol, LV_FONT_DEFAULT, 0);
+    lv_obj_set_style_text_color(symbol,
+                                lv_color_hex(APP_THEME_COLOR_AZURE), 0);
+    lv_obj_set_clickable(symbol, false);
+    lv_obj_set_scrollable(symbol, false);
+    lv_label_set_text(symbol, LV_SYMBOL_CHARGE);
+    return symbol;
+}
+
+static lv_obj_t *_charging_create_overlay(void)
+{
+    lv_display_t *display = lv_display_get_default();
+    if (display == NULL)
+    {
+        return NULL;
+    }
+    lv_obj_t *system_layer = lv_display_get_layer_sys(display);
+    if (system_layer == NULL)
+    {
+        return NULL;
+    }
+
+    lv_obj_t *overlay = lv_obj_create(system_layer);
+    if (overlay == NULL)
+    {
+        return NULL;
+    }
+    lv_obj_remove_style_all(overlay);
+    lv_obj_set_size(overlay, lv_display_get_horizontal_resolution(display),
+                    lv_display_get_vertical_resolution(display));
+    lv_obj_center(overlay);
+    lv_obj_set_style_bg_color(overlay, lv_color_hex(APP_THEME_COLOR_VOID), 0);
+    lv_obj_set_style_bg_opa(overlay, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(overlay, 0, 0);
+    lv_obj_set_style_pad_all(overlay, 0, 0);
+    lv_obj_set_clickable(overlay, true);
+    lv_obj_set_press_lock(overlay, true);
+    lv_obj_set_scrollable(overlay, false);
+    lv_obj_set_scroll_dir(overlay, LV_DIR_NONE);
+    lv_obj_set_event_bubble(overlay, false);
+    lv_obj_set_gesture_bubble(overlay, false);
+    /* The back-gesture read gate searches this user flag on the Sys Layer. */
+    lv_obj_set_user_flag(overlay, 1U, true);
+    lv_obj_add_event_cb(overlay, _charging_touch_event, LV_EVENT_PRESSED, NULL);
+    lv_obj_move_to_index(overlay, -1);
+
+    lv_obj_t *container = lv_obj_create(overlay);
+    if (container == NULL)
+    {
+        lv_obj_delete(overlay);
+        return NULL;
+    }
+    lv_obj_remove_style_all(container);
+    lv_obj_set_size(container, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_center(container);
+    lv_obj_set_flex_flow(container, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(container, LV_FLEX_ALIGN_CENTER,
+                          LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_row(container, CHARGING_CONTENT_GAP, 0);
+    lv_obj_set_clickable(container, false);
+    lv_obj_set_scrollable(container, false);
+    lv_obj_set_event_bubble(container, false);
+    lv_obj_set_gesture_bubble(container, false);
+
+    lv_obj_t *icon = _charging_create_icon(container);
+    if (icon == NULL)
+    {
+        lv_obj_delete(overlay);
+        return NULL;
+    }
+
+    lv_obj_t *percent = lv_label_create(container);
+    if (percent == NULL)
+    {
+        lv_obj_delete(overlay);
+        return NULL;
+    }
+    lv_obj_set_size(percent, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_label_set_long_mode(percent, LV_LABEL_LONG_WRAP);
+    lv_obj_set_style_text_align(percent, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_color(percent, lv_color_hex(APP_THEME_COLOR_INK), 0);
+    lv_obj_set_style_text_font(percent,
+                               app_manager_get_font(APP_THEME_FONT_HUGE), 0);
+    lv_obj_set_clickable(percent, false);
+    _charging_set_label_text(percent, "--");
+
+    lv_obj_t *caption = lv_label_create(container);
+    if (caption == NULL)
+    {
+        lv_obj_delete(overlay);
+        return NULL;
+    }
+    lv_obj_set_size(caption, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_label_set_long_mode(caption, LV_LABEL_LONG_WRAP);
+    lv_obj_set_style_text_align(caption, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_color(caption,
+                                lv_color_hex(APP_THEME_COLOR_INK_SOFT), 0);
+    lv_obj_set_style_text_font(caption,
+                               app_manager_get_font(APP_THEME_FONT_SMALL), 0);
+    lv_obj_set_clickable(caption, false);
+    _charging_set_label_text(caption, "充电中");
+
+    s_charging.overlay = overlay;
+    s_charging.container = container;
+    s_charging.percent_label = percent;
+    return overlay;
+}
+
+static void _charging_hide(void)
+{
+    if (s_charging.overlay != NULL)
+    {
+        lv_anim_delete(s_charging.container, NULL);
+        lv_anim_delete(s_charging.overlay, NULL);
+        lv_obj_delete(s_charging.overlay);
+        s_charging.overlay = NULL;
+        s_charging.container = NULL;
+        s_charging.percent_label = NULL;
+    }
+    atomic_store_explicit(&s_charging.visible, false, memory_order_release);
+    atomic_store_explicit(&s_charging.refresh_pending, false,
+                          memory_order_release);
+}
+
+static void _charging_touch_event(lv_event_t *event)
+{
+    if (event != NULL && lv_event_get_code(event) == LV_EVENT_PRESSED)
+    {
+        _charging_hide();
+    }
+}
+
+static void _charging_show(void *user_data)
+{
+    const uint32_t generation = (uint32_t)(uintptr_t)user_data;
+    if (!atomic_load_explicit(&s_charging.initialized, memory_order_acquire) ||
+            generation != atomic_load_explicit(&s_charging.generation,
+                    memory_order_acquire) ||
+            !atomic_load_explicit(&s_charging.last_charging,
+                                  memory_order_acquire) ||
+            !atomic_load_explicit(&s_charging.session_shown,
+                                  memory_order_acquire) ||
+            atomic_load_explicit(&s_charging.resume_pending,
+                                 memory_order_acquire))
+    {
+        return;
+    }
+    if (s_charging.overlay != NULL)
+    {
+        /* A rapid unplug/replug can leave the old dismiss queued while the
+         * new rising edge arrives first. Reuse the live surface and refresh
+         * it instead of discarding the new state. */
+        _charging_update_percent();
+        lv_obj_move_to_index(s_charging.overlay, -1);
+        return;
+    }
+    if (_charging_create_overlay() == NULL)
+    {
+        LOG_W("charging overlay allocation failed");
+        atomic_store_explicit(&s_charging.session_shown, false,
+                              memory_order_release);
+        atomic_store_explicit(&s_charging.last_charging, false,
+                              memory_order_release);
+        return;
+    }
+    /* Charging may have ended while the tree was being built. */
+    if (generation != atomic_load_explicit(&s_charging.generation,
+                                           memory_order_acquire) ||
+            !atomic_load_explicit(&s_charging.initialized,
+                                  memory_order_acquire) ||
+            !atomic_load_explicit(&s_charging.last_charging,
+                                  memory_order_acquire) ||
+            !atomic_load_explicit(&s_charging.session_shown,
+                                  memory_order_acquire))
+    {
+        _charging_hide();
+        return;
+    }
+    _charging_update_percent();
+    atomic_store_explicit(&s_charging.visible, true, memory_order_release);
+    lv_obj_set_style_opa(s_charging.container, LV_OPA_TRANSP, 0);
+    _charging_start_fade_in();
+}
+
+static void _charging_dismiss_generation(void *user_data)
+{
+    const uint32_t generation = (uint32_t)(uintptr_t)user_data;
+    if (generation != atomic_load_explicit(&s_charging.generation,
+                                           memory_order_acquire))
+    {
+        return;
+    }
+    _charging_hide();
+}
+
+static void _charging_refresh(void *user_data)
+{
+    (void)user_data;
+    atomic_store_explicit(&s_charging.refresh_pending, false,
+                          memory_order_release);
+    if (s_charging.overlay != NULL)
+    {
+        _charging_update_percent();
+    }
+}
+
+static esp_err_t _charging_post_show(uint32_t generation)
+{
+    if (app_manager_mailbox_is_worker())
+    {
+        _charging_show((void *)(uintptr_t)generation);
+        return ESP_OK;
+    }
+    return app_manager_ui_post(_charging_show,
+                               (void *)(uintptr_t)generation);
+}
+
+static esp_err_t _charging_post_dismiss(uint32_t generation)
+{
+    if (app_manager_mailbox_is_worker())
+    {
+        _charging_dismiss_generation((void *)(uintptr_t)generation);
+        return ESP_OK;
+    }
+    return app_manager_ui_post(_charging_dismiss_generation,
+                               (void *)(uintptr_t)generation);
+}
+
+static int _charging_key_index(app_manager_key_t key)
+{
+    switch (key)
+    {
+    case APP_MANAGER_KEY_HOME:
+        return 0;
+    case APP_MANAGER_KEY_POWER:
+        return 1;
+    default:
+        return -1;
+    }
+}
+
+esp_err_t app_manager_charging_init(void)
+{
+    if (!app_manager_mailbox_is_worker())
+    {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (atomic_load_explicit(&s_charging.initialized, memory_order_acquire))
+    {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    s_charging.overlay = NULL;
+    s_charging.container = NULL;
+    s_charging.percent_label = NULL;
+
+    atomic_store_explicit(&s_charging.visible, false, memory_order_release);
+    atomic_store_explicit(&s_charging.last_charging, false,
+                          memory_order_release);
+    atomic_store_explicit(&s_charging.session_shown, false,
+                          memory_order_release);
+    atomic_store_explicit(&s_charging.refresh_pending, false,
+                          memory_order_release);
+    atomic_store_explicit(&s_charging.resume_pending, false,
+                          memory_order_release);
+    atomic_store_explicit(&s_charging.generation, 0U, memory_order_release);
+    atomic_store_explicit(&s_charging.percent, -1, memory_order_release);
+    for (size_t index = 0U;
+            index < sizeof(s_charging.key_owned) /
+            sizeof(s_charging.key_owned[0]); ++index)
+    {
+        atomic_store_explicit(&s_charging.key_owned[index], false,
+                              memory_order_release);
+        atomic_store_explicit(&s_charging.key_long[index], false,
+                              memory_order_release);
+    }
+    atomic_store_explicit(&s_charging.initialized, true, memory_order_release);
+    return ESP_OK;
+}
+
+esp_err_t app_manager_charging_deinit(void)
+{
+    if (!app_manager_mailbox_is_worker())
+    {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (!atomic_load_explicit(&s_charging.initialized, memory_order_acquire))
+    {
+        return ESP_OK;
+    }
+
+    atomic_store_explicit(&s_charging.initialized, false, memory_order_release);
+    (void)atomic_fetch_add_explicit(&s_charging.generation, 1U,
+                                    memory_order_acq_rel);
+    _charging_hide();
+    for (size_t index = 0U;
+            index < sizeof(s_charging.key_owned) /
+            sizeof(s_charging.key_owned[0]); ++index)
+    {
+        atomic_store_explicit(&s_charging.key_owned[index], false,
+                              memory_order_release);
+        atomic_store_explicit(&s_charging.key_long[index], false,
+                              memory_order_release);
+    }
+    atomic_store_explicit(&s_charging.last_charging, false,
+                          memory_order_release);
+    atomic_store_explicit(&s_charging.session_shown, false,
+                          memory_order_release);
+    atomic_store_explicit(&s_charging.resume_pending, false,
+                          memory_order_release);
+    atomic_store_explicit(&s_charging.percent, -1, memory_order_release);
+    return ESP_OK;
+}
+
+void app_manager_charging_screen_suspend(void)
+{
+    if (!app_manager_mailbox_is_worker() ||
+            !atomic_load_explicit(&s_charging.initialized, memory_order_acquire))
+    {
+        return;
+    }
+    /* Cancel a queued show as well: the session latch stays set, so a wake
+     * does not replay the overlay. */
+    atomic_store_explicit(&s_charging.resume_pending, false,
+                          memory_order_release);
+    (void)atomic_fetch_add_explicit(&s_charging.generation, 1U,
+                                    memory_order_acq_rel);
+    _charging_hide();
+}
+
+bool app_manager_charging_handle_key(app_manager_key_t key,
+                                     app_manager_key_event_t event)
+{
+    const int index = _charging_key_index(key);
+    if (index < 0 || !atomic_load_explicit(&s_charging.initialized,
+                                           memory_order_acquire))
+    {
+        return false;
+    }
+
+    bool owned = atomic_load_explicit(&s_charging.key_owned[index],
+                                      memory_order_acquire);
+    if (!owned)
+    {
+        const bool visible = atomic_load_explicit(&s_charging.visible,
+            memory_order_acquire);
+        if (!visible ||
+                (event != APP_MANAGER_KEY_EVENT_DOWN &&
+                 event != APP_MANAGER_KEY_EVENT_CLICK &&
+                 event != APP_MANAGER_KEY_EVENT_LONG_PRESS))
+        {
+            return false;
+        }
+
+        atomic_store_explicit(&s_charging.key_owned[index], true,
+                              memory_order_release);
+        atomic_store_explicit(&s_charging.key_long[index],
+                              event == APP_MANAGER_KEY_EVENT_LONG_PRESS,
+                              memory_order_release);
+        const uint32_t generation = atomic_load_explicit(
+                                        &s_charging.generation,
+                                        memory_order_acquire);
+        if (_charging_post_dismiss(generation) != ESP_OK)
+        {
+            LOG_W("charging key dismiss post failed");
+        }
+        return true;
+    }
+
+    if (event == APP_MANAGER_KEY_EVENT_DOWN)
+    {
+        atomic_store_explicit(&s_charging.key_long[index], false,
+                              memory_order_release);
+        return true;
+    }
+    if (event == APP_MANAGER_KEY_EVENT_LONG_PRESS)
+    {
+        atomic_store_explicit(&s_charging.key_long[index], true,
+                              memory_order_release);
+        return true;
+    }
+    if (event == APP_MANAGER_KEY_EVENT_UP)
+    {
+        /* A long press has no CLICK; release ends its ownership. A short press
+         * keeps the latch through the following CLICK event. */
+        if (atomic_load_explicit(&s_charging.key_long[index],
+                                 memory_order_acquire))
+        {
+            atomic_store_explicit(&s_charging.key_owned[index], false,
+                                  memory_order_release);
+            atomic_store_explicit(&s_charging.key_long[index], false,
+                                  memory_order_release);
+        }
+        return true;
+    }
+    if (event == APP_MANAGER_KEY_EVENT_CLICK)
+    {
+        atomic_store_explicit(&s_charging.key_owned[index], false,
+                              memory_order_release);
+        atomic_store_explicit(&s_charging.key_long[index], false,
+                              memory_order_release);
+        return true;
+    }
+    return true;
+}
+
+esp_err_t app_manager_charging_update(const app_manager_charging_info_t *info)
+{
+    if (info == NULL)
+    {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!info->valid)
+    {
+        /* Keep the last valid charging state visible rather than briefly
+         * hiding the surface on a transient PMU sample failure. */
+        return ESP_OK;
+    }
+    if (!atomic_load_explicit(&s_charging.initialized, memory_order_acquire))
+    {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    int percent = info->battery_percent;
+    if (percent > 100)
+    {
+        percent = 100;
+    }
+    else if (percent < 0)
+    {
+        percent = -1;
+    }
+    atomic_store_explicit(&s_charging.percent, percent, memory_order_release);
+
+    const bool charging = info->is_charging;
+    const bool was_charging = atomic_exchange_explicit(
+                                  &s_charging.last_charging, charging,
+                                  memory_order_acq_rel);
+
+    if (!charging)
+    {
+        atomic_store_explicit(&s_charging.resume_pending, false,
+                              memory_order_release);
+        if (was_charging)
+        {
+            atomic_store_explicit(&s_charging.session_shown, false,
+                                  memory_order_release);
+            const uint32_t generation = atomic_fetch_add_explicit(
+                                            &s_charging.generation, 1U,
+                                            memory_order_acq_rel) + 1U;
+            if (atomic_load_explicit(&s_charging.visible,
+                                     memory_order_acquire))
+            {
+                const esp_err_t result = _charging_post_dismiss(generation);
+                if (result != ESP_OK)
+                {
+                    LOG_W("charging dismiss post failed");
+                }
+                return result;
+            }
+        }
+        return ESP_OK;
+    }
+
+    if (atomic_load_explicit(&s_charging.resume_pending,
+                             memory_order_acquire))
+    {
+        const bool screen_suspended = app_manager_screen_is_suspended();
+        const esp_err_t resume_result = app_manager_screen_resume();
+        if (resume_result == ESP_OK || !screen_suspended)
+        {
+            atomic_store_explicit(&s_charging.resume_pending, false,
+                                  memory_order_release);
+            atomic_store_explicit(&s_charging.session_shown, true,
+                                  memory_order_release);
+            const uint32_t generation = atomic_load_explicit(
+                                            &s_charging.generation,
+                                            memory_order_acquire);
+            const esp_err_t post_result = _charging_post_show(generation);
+            if (post_result != ESP_OK)
+            {
+                atomic_store_explicit(&s_charging.session_shown, false,
+                                      memory_order_release);
+                atomic_store_explicit(&s_charging.last_charging, false,
+                                      memory_order_release);
+            }
+            if (resume_result != ESP_OK &&
+                    resume_result != ESP_ERR_INVALID_STATE)
+            {
+                LOG_W("charging screen resume retry failed: %s",
+                      esp_err_to_name(resume_result));
+            }
+            return post_result;
+        }
+        if (resume_result != ESP_OK &&
+                resume_result != ESP_ERR_INVALID_STATE)
+        {
+            LOG_W("charging screen resume still pending: %s",
+                  esp_err_to_name(resume_result));
+        }
+        return ESP_OK;
+    }
+
+    if (!was_charging)
+    {
+        if (atomic_load_explicit(&s_charging.session_shown,
+                                 memory_order_acquire))
+        {
+            return ESP_OK;
+        }
+        atomic_store_explicit(&s_charging.session_shown, true,
+                              memory_order_release);
+        const uint32_t generation = atomic_fetch_add_explicit(
+                                        &s_charging.generation, 1U,
+                                        memory_order_acq_rel) + 1U;
+        const bool screen_suspended = app_manager_screen_is_suspended();
+        const esp_err_t resume_result = app_manager_screen_resume();
+        if (resume_result != ESP_OK && screen_suspended)
+        {
+            atomic_store_explicit(&s_charging.resume_pending, true,
+                                  memory_order_release);
+            if (resume_result != ESP_ERR_INVALID_STATE)
+            {
+                LOG_W("charging screen resume deferred: %s",
+                      esp_err_to_name(resume_result));
+            }
+            return ESP_OK;
+        }
+        const esp_err_t post_result = _charging_post_show(generation);
+        if (post_result != ESP_OK)
+        {
+            atomic_store_explicit(&s_charging.session_shown, false,
+                                  memory_order_release);
+            atomic_store_explicit(&s_charging.last_charging, false,
+                                  memory_order_release);
+        }
+        if (resume_result != ESP_OK &&
+                resume_result != ESP_ERR_INVALID_STATE)
+        {
+            LOG_W("charging screen resume failed: %s",
+                  esp_err_to_name(resume_result));
+        }
+        return post_result;
+    }
+
+    if (atomic_load_explicit(&s_charging.visible, memory_order_acquire) &&
+            !atomic_exchange_explicit(&s_charging.refresh_pending, true,
+                                      memory_order_acq_rel))
+    {
+        if (app_manager_mailbox_is_worker())
+        {
+            _charging_refresh(NULL);
+        }
+        else
+        {
+            const esp_err_t result = app_manager_ui_post(_charging_refresh,
+                NULL);
+            if (result != ESP_OK)
+            {
+                atomic_store_explicit(&s_charging.refresh_pending, false,
+                                      memory_order_release);
+                return result;
+            }
+        }
+    }
+    return ESP_OK;
+}

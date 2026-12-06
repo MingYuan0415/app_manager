@@ -37,7 +37,7 @@
 /* Accents — saturated, narrow set; hue alone must never carry meaning. */
 #define APP_THEME_COLOR_AZURE       0x43C6DB /**< Primary action / active; 10.3:1. */
 #define APP_THEME_COLOR_AMBER       0xFFB454 /**< Time, pending, solar; 11.9:1. */
-#define APP_THEME_COLOR_MINT        0x4FDD8B /**< Success, charging, level OK; 12.0:1. */
+#define APP_THEME_COLOR_MINT        0x4FDD8B /**< Success, level OK; 12.0:1. */
 #define APP_THEME_COLOR_CORAL       0xFF6B6B /**< Destructive, fault; 7.6:1. */
 #define APP_THEME_COLOR_AZURE_HI    0x7DD8E7 /**< Pressed primary fill; lightens. */
 
