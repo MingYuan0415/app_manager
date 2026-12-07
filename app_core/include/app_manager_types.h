@@ -1,6 +1,6 @@
 /**
- * @brief  应用管理器类型定义
- * @note   不 include bsp_hal.h，apps 可安全 include。
+ * @brief Application-manager type definitions.
+ * @note Does not include bsp_hal.h; apps may include this header safely.
  */
 
 #ifndef __APP_MANAGER_TYPES_H__
@@ -348,7 +348,7 @@ typedef enum
     APP_MANAGER_KEY_EVENT_DOUBLE_CLICK, /**< Completed double click. */
 } app_manager_key_event_t;
 
-/* ── Screen ctrl ops（app_manager 内部桥接 bsp_hal） ── */
+/* ── Screen control ops (app_manager bridges bsp_hal internally) ── */
 
 /** @brief Hardware screen operations executed by app-control. */
 typedef struct app_manager_screen_ctrl_ops
@@ -369,7 +369,7 @@ typedef struct app_manager_screen_ctrl_ops
     esp_err_t (*set_brightness_temp)(uint8_t brightness);
 } app_manager_screen_ctrl_ops_t;
 
-/* ── Input ops（由 main 从 bsp_input_ops_t 适配注入） ── */
+/* ── Input ops (adapted from bsp_input_ops_t and injected by main) ── */
 
 /**
  * @brief Receive one typed input event from the BSP bridge.
@@ -390,7 +390,7 @@ typedef struct app_manager_input_ops
     esp_err_t (*unregister_handler)(void);
 } app_manager_input_ops_t;
 
-/* ── Standby ops（由 main 从 system_pm 适配注入） ── */
+/* ── Standby ops (adapted from system_pm and injected by main) ── */
 
 /** @brief Non-blocking operations for the system standby bridge. */
 typedef struct app_manager_standby_ops
@@ -410,7 +410,7 @@ typedef struct app_manager_standby_ops
     bool (*is_standby_allowed)(void);
 } app_manager_standby_ops_t;
 
-/* ── Control-center ops（由 main 从 connectivity/device_link/time 适配注入） ── */
+/* ── Control-center ops (adapted from connectivity, device_link, and time) ── */
 
 /** @brief Effective state of one control-center radio tile. */
 typedef enum
@@ -454,7 +454,7 @@ typedef struct app_manager_control_center_ops
     esp_err_t (*set_volume_persisted)(uint8_t percent);
 } app_manager_control_center_ops_t;
 
-/* ── UI dispatcher 函数指针类型（mailbox 满时返回 ESP_ERR_NO_MEM） ── */
+/* ── UI dispatcher function type (returns ESP_ERR_NO_MEM when the mailbox is full) ── */
 
 /**
  * @brief Queue a callback on the LVGL worker.
@@ -490,7 +490,8 @@ typedef struct app_manager_charging_info
     bool valid;                  /**< Whether the remaining fields are current. */
 } app_manager_charging_info_t;
 
-/* ── app_manager_config_t 前向声明（完整定义在 app_manager_config.h，仅 main 用） ── */
+/* ── app_manager_config_t forward declaration (complete type in
+ * app_manager_config.h, used by main) ── */
 
 struct app_manager_config;
 

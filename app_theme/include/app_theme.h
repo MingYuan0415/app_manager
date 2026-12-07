@@ -1,5 +1,5 @@
 /**
- * @brief  应用主题与字体管理 API
+ * @brief Application theme and font management API.
  */
 
 #ifndef __APP_THEME_H__
@@ -15,7 +15,7 @@ extern "C" {
 /** @brief Default font sizes loaded in app_theme_font_id_t order. */
 #define APP_THEME_FONT_SIZES {24, 20, 30, 36, 56, 64, 96}
 
-/** @brief Font roles loaded by the application theme (7 档). */
+/** @brief Font roles loaded by the application theme (seven roles). */
 typedef enum
 {
     APP_THEME_FONT_BODY    = 0, /**< 24: row titles, buttons, body copy. */

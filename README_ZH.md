@@ -46,9 +46,10 @@ Page Screen 始终通过既有导航动画完成切换，不参与实时跟手�
 | `app_core/src/app_manager_lvgl_adapter.c` | LVGL、显示、触摸、字体、资源和 suspend/resume 事务 |
 | `app_core/src/app_manager_task_switcher.c` | Sys Layer 系统任务切换器：纵向任务栈、逐行关闭（按钮或左滑）、二次确认全部清除、设备内存概览与生命周期协作 |
 | `app_core/src/app_manager_charging.c` | Sys Layer 充电表面：功率快照边沿锁存、百分比刷新、完整物理键所有权与屏幕休眠处理 |
+| `app_core/src/app_manager_control_center.c` | Sys Layer 控制中心：时间/日期页头、亮度与音量胶囊、无线电磁贴、动作行和 App 卡片区 |
 | `app_core/src/app_manager_pm*.c` | app-control、输入合并、显示 PM 和 system standby 协作 |
 | `app_core/linker.lf` | 保留唯一的 App descriptor 链接段 |
-| `app_core/tests/host/` | model、registry、gateway、lifecycle、mailbox、PM 和 adapter 测试 |
+| `app_core/tests/host/` | model、registry、gateway、lifecycle、mailbox、control、PM 和 adapter 测试 |
 | `app_theme/` | 七档语义字体角色、AMOLED 颜色常量与 Emissive 默认 LVGL 主题 |
 
 主要依赖关系如下：
@@ -78,8 +79,8 @@ UI pause/resume，不直接修改 nav model 或页面对象。
 
 | 资源 | 上限 | 满时行为 |
 | --- | ---: | --- |
-| 物理 App 槽 | 8 | 按驻留策略拒绝或淘汰 |
-| 物理 Page 槽 | 12 | `ESP_ERR_NO_MEM` |
+| 驻留 App 槽 | `CONFIG_APP_MANAGER_MAX_RESIDENT_APPS`（默认 8） | 按驻留策略拒绝或淘汰 |
+| Page 槽 | `CONFIG_APP_MANAGER_MAX_PAGE_INSTANCES`（默认 12） | `ESP_ERR_NO_MEM` |
 | 导航命令槽 | `CONFIG_APP_MANAGER_NAV_COMMAND_CAPACITY`（产品基线 8，Kconfig 缺省 24） | `ESP_ERR_NO_MEM` |
 | App/Page ID | 最多 31 字节加 `\0` | `ESP_ERR_INVALID_ARG` |
 | Typed Blob | 96 字节，其中 payload 88 字节 | `ESP_ERR_INVALID_ARG` |
@@ -110,7 +111,8 @@ settings:     root <-> power <-> about
 `app_manager_this_page_memory()` 只在当前生命周期回调期间有效；ops 通过 callback-scoped
 context 访问同一 Page state。页面成功释放后不得继续保存该指针。
 
-`app_manager_config_t.max_resident_apps` 为 0 时使用物理上限 8。驻留策略为：
+`app_manager_config_t.max_resident_apps` 为 0 时使用
+`CONFIG_APP_MANAGER_MAX_RESIDENT_APPS`。驻留策略为：
 
 - `APP_MANAGER_RESIDENT_REJECT`：达到上限后拒绝新 App。
 - `APP_MANAGER_RESIDENT_EVICT_OLDEST_BACKGROUND`：淘汰最旧、非 pinned 的后台 App。
@@ -401,7 +403,7 @@ Home 根页始终没有手势返回入口，即使全局开关已启用；Home �
 `BACK`，并由 Page/App 返回场景的默认动画完成实际 Screen 切换。
 
 按下时手势控制器会取得 navigation epoch token，并在移动和释放时持续校验。若期间已有
-其他导航获得准入，token 立即失效，本次手势只隐藏 indicator，不再提交过期 `BACK`；
+其他导航获得准入，token 立即失效，本次手势只隐藏 indicator，不提交过期 `BACK`；
 释放时的条件提交还会再次核对 epoch 和当前 source App。成功提交后命令仍进入统一的
 固定容量命令 FIFO，不建立第二套导航队列。
 
@@ -440,12 +442,11 @@ edge-back、普通导航或单击 HOME 都会关闭。
 因此不会脱节。退场一开始表面即视为不可见
 （`is_visible()` 返回 false、捕获带保持禁用），动画结束后才隐藏对象并恢复捕获带，避免退回
 途中被再次拉起。熄屏、待机、navigation begin、策略禁用、`hide()` 与 deinit 走瞬时隐藏并
-取消进行中的动画，不阻塞转场。过渡期间由面板上方的全屏遮罩拒绝输入；磁贴、电平胶囊、App 卡片宿主与动作按钮本身保持可交互。
+取消进行中的动画，不阻塞转场。过渡期间由面板上方的全屏遮罩拒绝输入；磁贴、电平胶囊、App 卡片宿主与动作按钮本身保持启用，但收不到输入。
 
 表面内容：面板是唯一的纵向滚动所有者。一个被动、内容自适应的页面把时间/日期页头、
 亮度与音量两条完全相同的 68 px 电平胶囊、无线电磁贴行、熄屏/待机动作行和 App
-卡片区放在同一条流中；动作行不再固定，作为系统控制区的一部分位于 App 卡片之前并随
-页面滚动。App 卡片区以分隔线开始，没有活动卡片时整体隐藏；卡片始终是页面
+卡片区放在同一条流中；动作行作为系统控制区的一部分位于 App 卡片之前并随页面滚动。App 卡片区以分隔线开始，没有活动卡片时整体隐藏；卡片始终是页面
 最后一个区域。两条电平胶囊共用同一
 构建器、图标尺寸、44 px 胶囊轨道和固定宽度的 HEAD 数值标签，并且都采用 0–100 % 刻度；亮度桥在这一个位置把该刻度映射到面板的
 16..255 硬件范围，因此不会再出现一行带百分比、另一行没有的情况。填充边缘就是手柄：
@@ -776,7 +777,7 @@ ACTIVE -> DIM -> SCREEN_OFF -> STANDBY_PREPARING -> STANDBY
 POWER、HOME、touch 和 system wake 通过 generation/pending 状态合并。standby guard 在
 系统提交点重新检查本地 epoch、显示规范休眠状态和 wake intent；commit callback 只做
 无阻塞原子记录，最终状态仍由 app-control 核对后发布。
-显示已休眠时，由物理按键开始的唤醒序列只恢复显示，其尾随 `UP/CLICK` 不再重放为
+显示已休眠时，由物理按键开始的唤醒序列只恢复显示，其尾随 `UP/CLICK` 不重放为
 导航或关屏操作；下一次在活动显示上开始的独立按键序列恢复正常语义。
 
 亮度寄存器和 LVGL color flush 共用 panel IO。所有正常亮度、临时亮度、DIM 和恢复亮度
@@ -794,9 +795,9 @@ POWER、HOME、touch 和 system wake 通过 generation/pending 状态合并。st
 resume_commit`。面板显示和物理触摸只在完整恢复帧提交后启用，避免旧帧、触摸穿透和
 DMA 未完成。
 
-非 TE 显示路径的三个容量参数承担不同职责：App Manager 使用 60 行 PSRAM 双绘制缓冲，
-BSP 将每次 SPI DMA 传输限制为 10 行（7,360 B），并将传输队列深度限制为 2；因此 LVGL
-可以按较大条带渲染，同时内部 DMA bounce buffer 峰值限制为 14,720 B。该路径不启用
+ESP32-S3 非 TE 显示路径的三个容量参数承担不同职责：App Manager 使用 60 行 PSRAM 双绘制缓冲，
+BSP 将每次 SPI DMA 传输限制为 5 行（3,680 B），并将传输队列深度限制为 1；因此 LVGL
+可以按较大条带渲染，同时内部 DMA bounce buffer 峰值限制为 3,680 B。该路径不启用
 PSRAM 直 DMA，也不依赖周期性 SPI fence。
 
 `CONFIG_APP_MANAGER_DISPLAY_DIAGNOSTICS` 仅用于开发验收。启用后，低优先级 PSRAM 栈
@@ -835,8 +836,8 @@ active duration、final-flush interval 的 P50/P95/P99/max、33,333 us 达标数
 
 Page definition 必须且只能设置 `.ops` 或 `.handler`。类型化 ops 用于普通生命周期阶段；
 raw handler 仅保留直接接收 `app_manager_msg_type_t` 和 route `user_data` 的兼容能力，不作为
-新应用首选接口。应用只需实现实际需要的 ops，未提供的回调是成功的 no-op。`STOP` 即使当前
-产品页面暂无使用，仍保留为最终实例清理边界。
+新应用首选接口。应用只需实现实际需要的 ops，未提供的回调是成功的 no-op。`STOP` 是最终
+实例清理边界。
 
 Page state 只保存实例私有状态，其 `memory_size` 不超过
 `APP_MANAGER_PAGE_STATE_BYTES`；大 payload 独立分配，不放入 Page state，也不通过跨实例
@@ -856,24 +857,8 @@ Page state 只保存实例私有状态，其 `memory_size` 不超过
 - `arguments` 指向当前不可变 Typed Blob，只能在回调期间读取；回调结束后仍需使用的
   payload 由 Page 校验并复制。
 
-正常生命周期为：
-
-```text
-START -> MOUNT -> RESUME -> PAUSE -> UNMOUNT -> STOP
-```
-
-已有实例接收新参数时旁路调用 NEWINTENT。导航提交前失败时，target 可能收到补偿性的
-`RESUME -> PAUSE`，即使它从未成为稳定前台。
-
-| 阶段 | 当前所有权边界 |
-| --- | --- |
-| START | 初始化实例级非视觉状态和无效 handle |
-| MOUNT | 在 `context->screen` 下创建完整 UI |
-| RESUME | 启动 timer、订阅、输入、worker 和活动会话 |
-| PAUSE | 逆序停止活动资源；失败时保留有效 handle 并返回错误 |
-| UNMOUNT | 删除 UI 并清空全部 LVGL 指针 |
-| STOP | 释放 START 资源，不重复执行 PAUSE |
-| NEWINTENT | 校验并复制最新 arguments，按当前挂载状态更新 UI |
+阶段顺序、所有权边界和补偿性的 `RESUME -> PAUSE` 见
+[Page Lifecycle](#6-页面生命周期)。
 
 ops 的 PAUSE/STOP 直接返回 `esp_err_t`；raw handler 的 PAUSE/STOP 通过
 `app_manager_this_page_report_cleanup_error()` 报告第一个释放错误，两种通道不混用。
@@ -929,7 +914,7 @@ STOP 失败重试。应用和跨层宿主测试覆盖真实 Page 的 Screen、ob
 | `control_center_ops` | 可选；控制中心服务桥，为 NULL 的回调隐藏其对应的磁贴或行 |
 | `standby_supported` | 仅在产品支持 CPU 待机时为 true；false 表示只提供熄屏 |
 | `font_sizes` / `font_count` | 非 NULL 时必须为 `APP_THEME_FONT_MAX`（7）项，按角色顺序；`font_count` 同理 |
-| `max_resident_apps` | 驻留上限；0 使用物理上限 8，大于 8 的值被拒绝 |
+| `max_resident_apps` | 驻留上限；0 使用 `CONFIG_APP_MANAGER_MAX_RESIDENT_APPS`，更大的值被拒绝 |
 | `control_task_priority` | app-control worker 优先级，必须在 `[1, configMAX_PRIORITIES)` |
 
 其余必需字段提供 display/touch、字体和资源盘符，以及 `screen_ops`、`input_ops`。

@@ -1,3 +1,5 @@
+**English** | [简体中文](README_ZH.md)
+
 # App Manager Host Tests
 
 These tests compile the production static registry, navigation model, command gateway,
@@ -24,6 +26,8 @@ removal when it is disabled, while running the same behavioral assertions in bot
 The shim headers intentionally retain FreeRTOS and ESP-IDF function names so
 the production sources compile without test-only branches beyond `HOST_TEST`.
 
+Run from the `layers/app_manager` directory:
+
 ```sh
 cmake -S app_core/tests/host -B /tmp/mt-app-manager-host-tests
 cmake --build /tmp/mt-app-manager-host-tests
@@ -31,9 +35,8 @@ ctest --test-dir /tmp/mt-app-manager-host-tests --output-on-failure
 
 ```
 
-`APP_MANAGER_SANITIZER=address` or `thread` is an additional profile for
-memory-ownership or concurrency changes. Select the profile matching the risk
-and use a separate build directory; both profiles are not required by default.
+`APP_MANAGER_SANITIZER=address` or `thread` selects the sanitizer profile; use a
+separate build directory for each.
 
 On x86_64 Linux the TSan profile uses `setarch -R` when available. This avoids
 the GCC runtime's `unexpected memory mapping` failure under WSL2 ASLR.

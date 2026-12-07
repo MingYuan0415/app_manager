@@ -63,9 +63,10 @@ local refactor:
 | `app_core/src/app_manager_lvgl_adapter.c` | LVGL, display, touch, font, resource and suspend/resume transactions |
 | `app_core/src/app_manager_task_switcher.c` | Sys Layer system task switcher: vertical task stack, per-row close (button or swipe left), confirmed clear all, device memory overview and lifecycle cooperation |
 | `app_core/src/app_manager_charging.c` | Sys Layer charging surface: power-snapshot edge latch, percentage refresh, complete physical-key ownership and screen-suspend handling |
+| `app_core/src/app_manager_control_center.c` | Sys Layer control center: time/date header, brightness and volume capsules, radio tiles, action row and App card section |
 | `app_core/src/app_manager_pm*.c` | app-control, input merging, display PM and system standby cooperation |
 | `app_core/linker.lf` | retains the single App descriptor link section |
-| `app_core/tests/host/` | model, registry, gateway, lifecycle, mailbox, PM and adapter tests |
+| `app_core/tests/host/` | model, registry, gateway, lifecycle, mailbox, control, PM and adapter tests |
 | `app_theme/` | seven semantic font roles, AMOLED color constants and the emissive default LVGL theme |
 
 The main dependencies are:
@@ -96,8 +97,8 @@ modifies the nav model or page objects directly.
 
 | Resource | Limit | Behavior when full |
 | --- | ---: | --- |
-| Physical App slots | 8 | Reject or evict according to the residence policy |
-| Physical Page slots | 12 | `ESP_ERR_NO_MEM` |
+| Resident App slots | `CONFIG_APP_MANAGER_MAX_RESIDENT_APPS` (default 8) | Reject or evict according to the residence policy |
+| Page slots | `CONFIG_APP_MANAGER_MAX_PAGE_INSTANCES` (default 12) | `ESP_ERR_NO_MEM` |
 | Navigation command slots | `CONFIG_APP_MANAGER_NAV_COMMAND_CAPACITY` (product baseline 8, Kconfig default 24) | `ESP_ERR_NO_MEM` |
 | App/Page ID | at most 31 bytes plus `\0` | `ESP_ERR_INVALID_ARG` |
 | Typed Blob | 96 bytes, of which 88 bytes are payload | `ESP_ERR_INVALID_ARG` |
@@ -136,8 +137,8 @@ current lifecycle callback; ops reach the same Page state through the
 callback-scoped context. The pointer must not be kept after the page has been
 released successfully.
 
-When `app_manager_config_t.max_resident_apps` is 0, the physical limit of 8 is
-used. The residence policies are:
+When `app_manager_config_t.max_resident_apps` is 0,
+`CONFIG_APP_MANAGER_MAX_RESIDENT_APPS` is used. The residence policies are:
 
 - `APP_MANAGER_RESIDENT_REJECT`: reject new Apps once the limit is reached.
 - `APP_MANAGER_RESIDENT_EVICT_OLDEST_BACKGROUND`: evict the oldest, non-pinned
@@ -506,7 +507,7 @@ Page/App back scenario performs the actual Screen switch.
 On press the gesture controller takes a navigation epoch token and keeps
 validating it while moving and on release. If another navigation gained
 admission in the meantime, the token becomes invalid at once, the gesture only
-hides the indicator and no longer submits a stale `BACK`; the conditional commit
+hides the indicator and does not submit a stale `BACK`; the conditional commit
 on release also re-checks the epoch and the current source App. After a
 successful submit the command still enters the unified fixed-capacity command
 FIFO; no second navigation queue is created.
@@ -561,15 +562,15 @@ restored only after the animation ends, so a retracting swipe cannot pull it up
 again. Screen off, standby, navigation begin, policy disable, `hide()` and
 deinit use an instant hide and cancel the running animation without blocking the
 transition. During the transition a full-screen shield above the panel rejects
-input; the tiles, level capsules, App card hosts and action buttons themselves
-remain interactive.
+input; the child tiles, level capsules, App card hosts, and action buttons stay
+enabled but cannot receive input.
 
 Surface content: the panel is the single vertical scroll owner. A passive,
 content-sized page keeps the time/date header, two identical 68 px level
 capsules for brightness and speaker volume, the radio-tile row, the
 screen-off/standby action row, and finally the App-card section in one flow.
-The action row is no longer pinned; it stays with the system controls and
-scrolls ahead of App-owned content. The App-card section starts with a divider
+The action row stays with the system controls and scrolls ahead of App-owned
+content. The App-card section starts with a divider
 and is hidden when no card is active, while the cards remain the final section
 in the page. Both level capsules use the same builder, glyph size, 44 px capsule track
 and fixed-width HEAD value label, and both expose a 0–100 % scale; the
@@ -1015,7 +1016,7 @@ and the wake intent at the system commit point; the commit callback only makes
 non-blocking atomic records, and the final state is still published after
 app-control has reconciled it. When the display is already asleep, a wake
 sequence started by a physical key only restores the display and its trailing
-`UP/CLICK` is no longer replayed as navigation or screen-off; the next
+`UP/CLICK` is not replayed as navigation or screen-off; the next
 independent key sequence started on an active display resumes normal semantics.
 
 The brightness register and the LVGL color flush share panel IO. All normal,
@@ -1039,10 +1040,11 @@ refresh/fence -> resume_commit`. Panel display and physical touch are enabled
 only after the complete restore frame has been committed, avoiding stale frames,
 touch pass-through and incomplete DMA.
 
-On the non-TE display path three capacity parameters play different roles: App
-Manager uses 60-row PSRAM double draw buffers, BSP limits each SPI DMA transfer
-to 10 rows (7,360 B) and the transfer queue depth to 2; LVGL can therefore
-render in larger strips while the internal DMA bounce buffer peaks at 14,720 B.
+On the ESP32-S3 non-TE display path three capacity parameters play different
+roles: App Manager uses 60-row PSRAM double draw buffers, BSP limits each SPI
+DMA transfer to 5 rows (3,680 B) and the transfer queue depth to 1; LVGL can
+therefore render in larger strips while the internal DMA bounce buffer peaks at
+3,680 B.
 That path enables no PSRAM direct DMA and depends on no periodic SPI fence.
 
 `CONFIG_APP_MANAGER_DISPLAY_DIAGNOSTICS` is for development acceptance only.
@@ -1093,8 +1095,7 @@ used for ordinary lifecycle phases; the raw handler is retained only as a
 compatibility capability that receives `app_manager_msg_type_t` and the route
 `user_data` directly and is not the preferred interface for new apps. An app
 only implements the ops it actually needs; missing callbacks are successful
-no-ops. `STOP` stays as the final instance cleanup boundary even though current
-product pages do not use it yet.
+no-ops. `STOP` is the final instance cleanup boundary.
 
 Page state holds instance-private state only, and its `memory_size` does not
 exceed `APP_MANAGER_PAGE_STATE_BYTES`; large payloads are allocated separately
@@ -1120,25 +1121,8 @@ without a route.
   during the callback; payload that must be used after the callback is validated
   and copied by the Page.
 
-The normal lifecycle is:
-
-```text
-START -> MOUNT -> RESUME -> PAUSE -> UNMOUNT -> STOP
-```
-
-An existing instance receives new arguments through the side-channel NEWINTENT
-call. If navigation fails before commit, the target may receive a compensating
-`RESUME -> PAUSE` even though it never became the stable foreground.
-
-| Phase | Current ownership boundary |
-| --- | --- |
-| START | Initialize instance-level non-visual state and invalid handles |
-| MOUNT | Create the complete UI under `context->screen` |
-| RESUME | Start timers, subscriptions, input, workers and active sessions |
-| PAUSE | Stop active resources in reverse order; on failure keep valid handles and return the error |
-| UNMOUNT | Delete UI and clear every LVGL pointer |
-| STOP | Release START resources without repeating PAUSE |
-| NEWINTENT | Validate and copy the latest arguments and update the UI for the current mount state |
+The phase order, ownership boundaries, and compensating `RESUME -> PAUSE` are
+defined in [Page Lifecycle](#6-page-lifecycle).
 
 The ops PAUSE/STOP return `esp_err_t` directly; the raw handler PAUSE/STOP
 report the first release error through
@@ -1207,7 +1191,7 @@ The fields of `app_manager_config_t` directly relevant to 0.7.1 navigation:
 | `control_center_ops` | Optional; control center service bridge, a NULL callback hides the tile or row it would serve |
 | `standby_supported` | True only when the product supports CPU standby; false exposes screen-off only |
 | `font_sizes` / `font_count` | When non-NULL, they must be `APP_THEME_FONT_MAX` (7) entries in role order; the same applies to `font_count` |
-| `max_resident_apps` | Residence limit; 0 uses the physical limit 8, and values above 8 are rejected |
+| `max_resident_apps` | Residence limit; 0 uses `CONFIG_APP_MANAGER_MAX_RESIDENT_APPS`, and larger values are rejected |
 | `control_task_priority` | app-control worker priority, must be in `[1, configMAX_PRIORITIES)` |
 
 The remaining required fields provide display/touch, fonts and the resource
@@ -1253,7 +1237,7 @@ ctest --test-dir /tmp/mt-app-core --output-on-failure
 The suite includes `mailbox`, `navigation`, `registry`, `nav_model`, `lifecycle`
 (including the debug-log variant), `persistence`, `control`, `adapter`
 (including height and OS combination variants) and `display_diagnostics`
-(including enabled /disabled and single-task/no-OS variants). The
+(including enabled/disabled and single-task/no-OS variants). The
 navigation/lifecycle tests cover edge back epoch admission, conditional BACK,
 the concurrent FIFO and the stable back-target; Sys Layer objects, geometry
 recognition and cross-layer resource cleanup are covered by the cross-layer

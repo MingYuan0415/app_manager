@@ -1,6 +1,7 @@
 /**
- * @brief  应用管理器配置类型
- * @note   含 BSP 类型，仅 main 与 app_manager 内部 adapter 用；apps 不 include。
+ * @brief Application-manager configuration types.
+ * @note Includes BSP types; only main and the app_manager internal adapter use
+ *       this header. Apps do not include it.
  */
 
 #ifndef __APP_MANAGER_CONFIG_H__
@@ -30,7 +31,7 @@ typedef struct app_manager_config
     const bsp_display_port_t *disp_port;      /**< panel / panel_io / touch / width / height */
     const uint16_t           *font_sizes;     /**< Exactly APP_THEME_FONT_MAX entries in role order when non-NULL; NULL selects APP_THEME_FONT_SIZES. */
     size_t                    font_count;     /**< Must equal APP_THEME_FONT_MAX (7) when font_sizes is non-NULL. */
-    char                      res_fs_letter;  /**< 资源分区盘符，例 'F' */
+    char                      res_fs_letter;  /**< Resource-partition drive letter, for example 'F'. */
     uint16_t                  resource_file_count; /**< Generated mmap file count. */
     uint16_t                  resource_checksum; /**< Generated mmap checksum. */
     const app_manager_image_resource_config_t *image_resources; /**< Semantic image map. */

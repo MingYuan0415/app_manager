@@ -1,5 +1,5 @@
 /**
- * @brief  应用主题组件 — 字体查找表
+ * @brief Application theme component — font lookup table.
  */
 
 #include "app_theme.h"

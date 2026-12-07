@@ -1,6 +1,6 @@
 /**
- * @brief  应用 ID 字符串常量
- * @note   零依赖，apps 与 main 均可 include。
+ * @brief Application ID string constants.
+ * @note Has no dependencies; both apps and main may include this header.
  */
 
 #ifndef __APP_MANAGER_IDS_H__

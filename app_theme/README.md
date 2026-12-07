@@ -42,8 +42,9 @@ blending.
   `dependencies.lock.<target>`, and the local theme copy checks the version at
   compile time.
 - CMake: `REQUIRES lvgl__lvgl`.
-- `resource_manifest.cmake` registers `assets/font.ttf` as a build resource
-  record, which the assembly layer loads and binds to the font roles.
+- `resource_manifest.cmake` registers `assets/font.ttf` and the `0x57D0`
+  charging icon (`assets/charging.svg`, 96×96) as build resource records; the
+  assembly layer loads the font and binds it to the font roles.
 - Built-in LVGL themes are disabled in `sdkconfig.defaults`. `src/app_theme_lvgl.c`
   compiles the project-owned `src/lv_theme_default_local.inc` copy of the pinned
   LVGL 9.6 default theme with a theme-only widget mask, so widget Kconfig options

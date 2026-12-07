@@ -51,7 +51,8 @@ Public header `include/app_manager.h` (which also aggregates
 - Registry: `app_manager_builtin_discover()` /
   `app_manager_builtin_list_open()` / `app_manager_builtin_list_get_next()` /
   `app_manager_builtin_has_app()`; export macros
-  `APP_MANAGER_APP_EXPORT` / `APP_MANAGER_APP_EXPORT_META`.
+  `APP_MANAGER_APP_EXPORT` / `APP_MANAGER_APP_EXPORT_META` /
+  `APP_MANAGER_APP_EXPORT_META_CARD`.
 - UI and resources: `app_manager_ui_post()` / `app_manager_ui_call()` /
   `app_manager_get_ui_dispatch_fn()`, `app_manager_get_font()`,
   `app_manager_get_image()`.
@@ -77,4 +78,4 @@ diagnostics API.
   gateway, lifecycle, mailbox, PM and adapter; presentation transitions are
   covered by `tests/integration`.
 - On-device display, touch, DMA, power consumption and performance are covered
-  by `tests/integration` and board acceptance; host tests do not prove these.
+  by board acceptance only; host tests do not prove these.

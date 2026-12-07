@@ -1,7 +1,7 @@
 /**
- * @brief  应用管理器完整公共 API
- * @note   include app_manager_types.h + app_manager_ids.h + app_theme.h，不 include config.h。
- *         apps 与 main 均可 include。
+ * @brief Complete public API of the application manager.
+ * @note Include app_manager_types.h, app_manager_ids.h, and app_theme.h; do not
+ *       include config.h. Both apps and main may include this header.
  */
 
 #ifndef __APP_MANAGER_H__
@@ -10,25 +10,26 @@
 #include "app_manager_types.h"
 #include "app_manager_ids.h"
 #include "app_theme.h"   /* app_theme_font_id_t */
-/* struct app_manager_config 前向声明来自 app_manager_types.h */
+/* struct app_manager_config is forward-declared in app_manager_types.h */
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-/* ── 初始化与运行 ── */
+/* ── Initialization and runtime ── */
 
 /**
- * @brief 初始化应用管理器
- * @param cfg 配置结构体指针（完整类型在 app_manager_config.h，仅 main 需要）
- * @return ESP_OK 成功
+ * @brief Initialize the application manager.
+ * @param cfg points to the configuration; its complete type is in
+ *            app_manager_config.h and is needed only by main.
+ * @return ESP_OK on success.
  */
 esp_err_t app_manager_init(const struct app_manager_config *cfg);
 /**
- * @brief Return the hardware identity copied during initialization.
+ * @brief Return the hardware identity supplied at initialization.
  *
- * The strings are owned by the caller that supplied the configuration and
- * remain valid for the application-manager lifetime.
+ * The struct is copied, but its string fields remain caller-owned and must stay
+ * valid for the application-manager lifetime.
  *
  * @return Device info, or NULL before initialization.
  */
@@ -74,7 +75,7 @@ esp_err_t app_manager_navigate_async(const app_manager_nav_request_t *request,
                                      app_manager_nav_completion_cb_t completion,
                                      void *context);
 
-/* ── 查询 ── */
+/* ── Queries ── */
 
 /**
  * @brief Report whether an application is active.
@@ -148,7 +149,8 @@ esp_err_t app_manager_get_page_stack(const char *app_id,
                                      app_manager_page_stack_t *stack);
 /**
  * @brief Report whether a screen transition is currently in progress.
- * @return true while topology queries intentionally expose conservative state.
+ * @return true while a transition, recovery, or presentation animation is
+ *         pending; topology queries expose conservative state until it ends.
  */
 bool        app_manager_is_transitioning(void);
 
@@ -225,7 +227,7 @@ bool app_manager_control_center_is_enabled(void);
  */
 esp_err_t app_manager_charging_update(const app_manager_charging_info_t *info);
 
-/* ── 页面私有内存（handler 内使用） ── */
+/* ── Page-private memory (used inside a handler) ── */
 
 /**
  * @brief Return private memory for the page handling the current callback.
@@ -315,7 +317,7 @@ uint8_t   app_manager_screen_get_brightness(void);
  */
 esp_err_t app_manager_factory_reset_persisted_state(void);
 
-/* ── 按键（input_cb_t / input_ops_t 定义在 app_manager_types.h） ── */
+/* ── Keys (input_cb_t / input_ops_t are defined in app_manager_types.h) ── */
 
 /**
  * @brief Inject a typed key event into the application-control task.
@@ -402,9 +404,10 @@ int32_t  app_manager_pm_get_timeout_ms(void);
 /**
  * @brief Set and persist the screen-off inactivity timeout.
  * @param timeout_ms is -1 to disable or a valid timeout in milliseconds.
- * @return ESP_OK when persisted, otherwise an ESP-IDF error.
- *         Must not run on the UI worker (returns ESP_ERR_INVALID_STATE);
- *         UI callers use the async variant.
+ * @return ESP_OK when persisted; ESP_ERR_INVALID_ARG when a non-negative
+ *         timeout is shorter than the active-to-dim timeout; otherwise an
+ *         ESP-IDF error. Must not run on the UI worker (returns
+ *         ESP_ERR_INVALID_STATE); UI callers use the async variant.
  */
 esp_err_t app_manager_pm_set_timeout_ms(int32_t timeout_ms);
 /**
@@ -468,7 +471,7 @@ const app_manager_app_desc_t *app_manager_builtin_list_open(void);
 const app_manager_app_desc_t *app_manager_builtin_list_get_next(
     const app_manager_app_desc_t *prev);
 
-/* ── UI dispatcher（ui_dispatch_fn 定义在 app_manager_types.h） ── */
+/* ── UI dispatcher (ui_dispatch_fn is defined in app_manager_types.h) ── */
 
 /**
  * @brief Queue a non-blocking callback on the LVGL worker.
@@ -482,7 +485,8 @@ esp_err_t app_manager_ui_post(void (*cb)(void *), void *arg);
  *
  * A callback still queued at timeout is cancelled. If it has started, this call
  * waits for it to finish before returning ESP_ERR_TIMEOUT, so arg may be released
- * as soon as this function returns.
+ * as soon as this function returns. When called from the LVGL worker, cb runs
+ * inline and timeout_ms is ignored.
  *
  * @param cb is the fallible callback to execute.
  * @param arg is the opaque callback argument.
@@ -498,7 +502,7 @@ esp_err_t app_manager_ui_call(app_manager_ui_call_fn cb, void *arg,
  */
 esp_err_t app_manager_get_ui_dispatch_fn(app_manager_ui_dispatch_fn *out_fn);
 
-/* ── 字体 ── */
+/* ── Fonts ── */
 
 /**
  * @brief Return a loaded application-theme font.
@@ -522,7 +526,7 @@ esp_err_t app_manager_get_image(uint32_t semantic_id,
 
 /**
  * @brief Export one builtin application descriptor.
- * @param n is the descriptor symbol suffix and display name.
+ * @param n is the descriptor symbol suffix and the descriptor name field.
  * @param icon_id is the semantic icon ID, or zero for no icon.
  * @param nm is the localized display name, or NULL to use n.
  * @param aid is the stable application identifier.

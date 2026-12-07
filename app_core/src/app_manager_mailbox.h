@@ -1,8 +1,9 @@
 /**
- * @brief  应用管理器邮箱调度器 — 内部头
- * @note   固定 CONFIG_APP_MANAGER_MAILBOX_CAPACITY 槽命令结构体池 + FreeRTOS 队列 + LVGL timer 定期排空。
- *         异步/同步双路径 + 重入检测。
- *         仅 app_core 内部使用，不对外暴露。
+ * @brief Application-manager mailbox dispatcher — internal header.
+ * @note A fixed pool of CONFIG_APP_MANAGER_MAILBOX_CAPACITY command structs, a
+ *       FreeRTOS queue, and an LVGL timer that drains it periodically. Provides
+ *       asynchronous and synchronous paths plus reentrancy detection. Used only
+ *       inside app_core.
  */
 
 #ifndef __APP_MANAGER_MAILBOX_H__
@@ -15,11 +16,11 @@
 extern "C" {
 #endif
 
-/* ── 初始化 ── */
+/* ── Initialization ── */
 
 /**
- * @brief 初始化邮箱调度器
- * @return ESP_OK 成功
+ * @brief Initialize the mailbox dispatcher.
+ * @return ESP_OK on success.
  */
 esp_err_t app_manager_mailbox_init(void);
 /**
@@ -42,39 +43,43 @@ bool app_manager_mailbox_is_worker(void);
  */
 esp_err_t app_manager_mailbox_shutdown_call(app_manager_ui_call_fn cb, void *arg);
 
-/* ── 异步命令 ── */
+/* ── Asynchronous commands ── */
 
 /**
- * @brief 投递异步回调（入队后立即返回，不等待执行完成）
+ * @brief Post an asynchronous callback; returns after enqueueing without
+ *        waiting for execution.
  * @param cb is the callback to enqueue.
  * @param arg is the opaque callback argument.
  * @return ESP_OK when queued, otherwise an admission error.
  */
 esp_err_t app_manager_mailbox_post(void (*cb)(void *), void *arg);
 
-/* ── 同步命令 ── */
+/* ── Synchronous commands ── */
 
 /**
- * @brief 投递同步回调（阻塞等待回调执行完成后返回 result）
+ * @brief Post a synchronous callback; blocks until it finishes and returns its
+ *        result.
  * @param cb is the callback to execute.
  * @param arg is the opaque callback argument.
  * @param timeout_ms is the wait limit, or UINT32_MAX for an unbounded wait.
  * @return Callback result, timeout, or an admission error.
  *
- * @note  若当前线程 == LVGL 线程，直接调用 cb 不入队（重入保护）。
- *         否则入队后阻塞等待 done_sem，回调被执行后唤醒并返回 result。
+ * @note When the caller is the LVGL worker, cb runs inline without queueing
+ *       (reentrancy protection). Otherwise the callback is queued and the
+ *       caller waits on done_sem until the worker returns result.
  */
 esp_err_t app_manager_mailbox_call(app_manager_ui_call_fn cb, void *arg,
                                    uint32_t timeout_ms);
 
-/* ── UI dispatcher 导出 ── */
+/* ── UI dispatcher export ── */
 
 /**
- * @brief 获取 UI dispatch 函数指针（供 event_bus 注册）
- * @param out_fn 输出函数指针
+ * @brief Get the UI dispatch function pointer for event_bus registration.
+ * @param out_fn receives the function pointer.
  * @return ESP_OK when available, otherwise an ESP-IDF error.
  *
- * 返回的函数内部调用 app_manager_mailbox_post，满时返回 ESP_ERR_NO_MEM。
+ * The returned function calls app_manager_mailbox_post and returns
+ * ESP_ERR_NO_MEM when the mailbox is full.
  */
 esp_err_t app_manager_get_ui_dispatch_fn(app_manager_ui_dispatch_fn *out_fn);
 
