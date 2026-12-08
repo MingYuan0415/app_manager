@@ -14,8 +14,8 @@ FreeType 路径，并在每个初始化和清理边界注入失败，以验证�
 input/PM 接纳保持关闭、亮度操作经 UI dispatcher 执行，以及 suspend 回滚失败后重启
 inactivity epoch 而不是每个轮询 tick 重试。熄屏亮度更新、启动触摸门控与启动/deinit 接纳
 竞态均有显式覆盖。lifecycle 套件构建两次并捕获 `stderr`，在启用
-`CONFIG_APP_MANAGER_LIFECYCLE_DEBUG_LOG` 时验证全部七种生命周期 trace 格式，在禁用时验证
-trace 完全移除，同时两次构建运行相同的行为断言。
+`CONFIG_APP_MANAGER_LIFECYCLE_DEBUG_LOG` 时验证七种生命周期 trace 事件均存在，在禁用时
+验证 trace 完全移除，同时两次构建运行相同的行为断言。
 
 shim 头文件有意保留 FreeRTOS 与 ESP-IDF 函数名，使生产源文件除 `HOST_TEST` 外无需测试专用
 分支。

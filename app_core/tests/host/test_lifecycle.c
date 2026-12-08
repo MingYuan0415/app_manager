@@ -113,12 +113,72 @@ static page_state_t *const s_page_states[] =
 static trace_event_t s_trace[TEST_TRACE_CAPACITY];
 static size_t s_trace_count;
 static presentation_mock_t s_presentation;
+static FILE *s_lifecycle_log_output;
+static int s_saved_stderr = -1;
 static const char *s_callback_owner_app_id;
 
 _Static_assert(APP_MANAGER_MSG_COUNT == APP_MANAGER_MSG_ONNEWINTENT + 1,
                "Lifecycle message count must follow the final message");
 _Static_assert(APP_MANAGER_MSG_USER_END == APP_MANAGER_MSG_COUNT,
                "Legacy lifecycle boundary must remain compatible");
+
+static void _lifecycle_log_capture_begin(void)
+{
+    assert(s_lifecycle_log_output == NULL);
+    assert(s_saved_stderr < 0);
+    assert(fflush(stderr) == 0);
+    s_saved_stderr = dup(STDERR_FILENO);
+    assert(s_saved_stderr >= 0);
+    s_lifecycle_log_output = tmpfile();
+    assert(s_lifecycle_log_output != NULL);
+    assert(dup2(fileno(s_lifecycle_log_output), STDERR_FILENO) >= 0);
+}
+
+static void _lifecycle_log_capture_end(void)
+{
+    long output_bytes;
+    char *output;
+
+    assert(s_lifecycle_log_output != NULL);
+    assert(s_saved_stderr >= 0);
+    assert(fflush(stderr) == 0);
+    assert(dup2(s_saved_stderr, STDERR_FILENO) >= 0);
+    assert(close(s_saved_stderr) == 0);
+    s_saved_stderr = -1;
+
+    assert(fseek(s_lifecycle_log_output, 0L, SEEK_END) == 0);
+    output_bytes = ftell(s_lifecycle_log_output);
+    assert(output_bytes >= 0L);
+    assert(fseek(s_lifecycle_log_output, 0L, SEEK_SET) == 0);
+    output = malloc((size_t)output_bytes + 1U);
+    assert(output != NULL);
+    assert(fread(output, 1U, (size_t)output_bytes,
+                 s_lifecycle_log_output) == (size_t)output_bytes);
+    output[output_bytes] = '\0';
+
+#if CONFIG_APP_MANAGER_LIFECYCLE_DEBUG_LOG
+    static const char *const events[] =
+    {
+        "ON START",
+        "ON MOUNT",
+        "ON RESUME",
+        "ON PAUSE",
+        "ON UNMOUNT",
+        "ON STOP",
+        "ON NEW_INTENT",
+    };
+    for (size_t i = 0U; i < sizeof(events) / sizeof(events[0]); ++i)
+    {
+        assert(strstr(output, events[i]) != NULL);
+    }
+#else
+    assert(strstr(output, "app_lifecycle") == NULL);
+#endif
+
+    free(output);
+    assert(fclose(s_lifecycle_log_output) == 0);
+    s_lifecycle_log_output = NULL;
+}
 
 void app_manager_back_gesture_navigation_begin(void)
 {
@@ -2318,6 +2378,7 @@ int main(void)
     app_manager_lifecycle_host_set_observer(_lifecycle_observer);
     _expect_back_target(APP_MANAGER_LIFECYCLE_BACK_TARGET_NONE, NULL);
 
+    _lifecycle_log_capture_begin();
     _test_run_and_page_navigation();
     _test_scroll_restore_after_screen_pause();
     _test_scroll_restore_multiple_and_capped();
@@ -2359,5 +2420,6 @@ int main(void)
     app_manager_lifecycle_host_set_observer(NULL);
     assert(app_manager_mailbox_deinit() == ESP_OK);
     app_manager_builtin_registry_reset();
+    _lifecycle_log_capture_end();
     return 0;
 }
