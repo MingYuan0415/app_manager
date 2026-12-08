@@ -75,6 +75,9 @@ static atomic_bool s_blocked_post_entered;
 static atomic_bool s_blocked_post_release;
 static unsigned s_ordered_completions[2];
 static size_t s_ordered_completion_count;
+static atomic_bool s_chain_completion_entered;
+static atomic_bool s_chain_completion_release;
+static atomic_uint s_chain_completion_count;
 
 static void _reset_observation(void)
 {
@@ -104,6 +107,9 @@ static void _reset_observation(void)
     atomic_store(&s_blocked_post_release, false);
     s_ordered_completion_count = 0U;
     memset(s_ordered_completions, 0, sizeof(s_ordered_completions));
+    atomic_store(&s_chain_completion_entered, false);
+    atomic_store(&s_chain_completion_release, false);
+    atomic_store(&s_chain_completion_count, 0U);
 }
 
 static size_t _post_count(void)
@@ -899,6 +905,166 @@ static void _test_screen_pause_drains_admitted_navigation(void)
     atomic_store(&s_screen_accepting, true);
 }
 
+typedef struct suspend_call
+{
+    atomic_bool complete;
+    esp_err_t result;
+} suspend_call_t;
+
+static void *_suspend_thread(void *context)
+{
+    suspend_call_t *call = context;
+    call->result = app_manager_navigation_suspend_begin();
+    atomic_store(&call->complete, true);
+    return NULL;
+}
+
+static void *_complete_deferred_thread(void *context)
+{
+    (void)context;
+    _complete_deferred(ESP_OK);
+    return NULL;
+}
+
+static void _chain_completion(esp_err_t result, void *context)
+{
+    (void)context;
+    assert(result == ESP_OK);
+    assert(s_ui_worker);
+    const unsigned index = atomic_fetch_add(&s_chain_completion_count, 1U);
+    if (index == 0U)
+    {
+        atomic_store(&s_chain_completion_entered, true);
+        while (!atomic_load(&s_chain_completion_release))
+        {
+            usleep(1000);
+        }
+        app_manager_nav_request_t chained = _request();
+        assert(app_manager_navigate_async(&chained, _completion,
+                                          &s_completion_count) == ESP_OK);
+    }
+}
+
+static void _wait_for_gate_closed(void)
+{
+    for (unsigned attempt = 0U; attempt < 2000U; ++attempt)
+    {
+        if (app_manager_navigation_host_gate_closed())
+        {
+            return;
+        }
+        usleep(1000);
+    }
+    assert(!"navigation gate did not close");
+}
+
+static void _test_suspend_gate_admits_completion_chain(void)
+{
+    app_manager_nav_request_t request = _request();
+    s_lifecycle_mode = HOST_LIFECYCLE_COMPLETE_DEFERRED;
+    assert(app_manager_navigate_async(&request, _chain_completion, NULL) ==
+           ESP_OK);
+    assert(_run_one_post());
+    assert(s_deferred_completion != NULL);
+
+    suspend_call_t suspend;
+    atomic_init(&suspend.complete, false);
+    suspend.result = ESP_FAIL;
+    pthread_t thread;
+    assert(pthread_create(&thread, NULL, _suspend_thread, &suspend) == 0);
+    _wait_for_gate_closed();
+    assert(!atomic_load(&suspend.complete));
+
+    pthread_t completion_thread;
+    assert(pthread_create(&completion_thread, NULL, _complete_deferred_thread,
+                          NULL) == 0);
+    for (unsigned attempt = 0U;
+            attempt < 2000U && !atomic_load(&s_chain_completion_entered);
+            ++attempt)
+    {
+        usleep(1000);
+    }
+    assert(atomic_load(&s_chain_completion_entered));
+    assert(!atomic_load(&suspend.complete));
+
+    s_lifecycle_mode = HOST_LIFECYCLE_COMPLETE_SYNC;
+    atomic_store(&s_chain_completion_release, true);
+    assert(pthread_join(completion_thread, NULL) == 0);
+    assert(_run_one_post());
+    assert(pthread_join(thread, NULL) == 0);
+    assert(suspend.result == ESP_OK);
+    assert(atomic_load(&s_chain_completion_count) == 1U);
+    assert(atomic_load(&s_completion_count) == 1U);
+    assert(atomic_load(&s_screen_access_count) == 0U);
+    assert(app_manager_navigation_suspend_end() == ESP_OK);
+}
+
+static void _test_suspend_gate_timeout_reopens_admission(void)
+{
+    app_manager_nav_request_t request = _request();
+    s_lifecycle_mode = HOST_LIFECYCLE_COMPLETE_DEFERRED;
+    assert(app_manager_navigate_async(&request, NULL, NULL) == ESP_OK);
+    assert(_run_one_post());
+    assert(s_deferred_completion != NULL);
+
+    suspend_call_t suspend;
+    atomic_init(&suspend.complete, false);
+    suspend.result = ESP_OK;
+    pthread_t thread;
+    assert(pthread_create(&thread, NULL, _suspend_thread, &suspend) == 0);
+    assert(pthread_join(thread, NULL) == 0);
+    assert(atomic_load(&suspend.complete));
+    assert(suspend.result == ESP_ERR_TIMEOUT);
+
+    /* The timed-out gate reopened even though the old command is still
+     * pending; completing it now must not strand the command pool. */
+    _complete_deferred(ESP_OK);
+    s_lifecycle_mode = HOST_LIFECYCLE_COMPLETE_SYNC;
+    assert(app_manager_navigate_async(&request, _completion,
+                                      &s_completion_count) == ESP_OK);
+    _run_all_posts();
+    assert(atomic_load(&s_completion_count) == 1U);
+    assert(atomic_load(&s_screen_access_count) == 0U);
+}
+
+static void _test_suspend_gate_drains_and_reopens(void)
+{
+    app_manager_nav_request_t request = _request();
+    s_lifecycle_mode = HOST_LIFECYCLE_COMPLETE_DEFERRED;
+    assert(app_manager_navigate_async(&request, _completion,
+                                      &s_completion_count) == ESP_OK);
+    assert(_run_one_post());
+    assert(s_deferred_completion != NULL);
+
+    suspend_call_t suspend;
+    atomic_init(&suspend.complete, false);
+    suspend.result = ESP_FAIL;
+    pthread_t thread;
+    assert(pthread_create(&thread, NULL, _suspend_thread, &suspend) == 0);
+    _wait_for_gate_closed();
+    assert(!atomic_load(&suspend.complete));
+    assert(app_manager_navigate_async(&request, _completion,
+                                      &s_completion_count) ==
+           ESP_ERR_INVALID_STATE);
+
+    _complete_deferred(ESP_OK);
+    assert(pthread_join(thread, NULL) == 0);
+    assert(atomic_load(&suspend.complete));
+    assert(suspend.result == ESP_OK);
+    assert(atomic_load(&s_completion_count) == 1U);
+    assert(atomic_load(&s_screen_access_count) == 0U);
+
+    assert(app_manager_navigate_async(&request, _completion,
+                                      &s_completion_count) ==
+           ESP_ERR_INVALID_STATE);
+    assert(app_manager_navigation_suspend_end() == ESP_OK);
+    s_lifecycle_mode = HOST_LIFECYCLE_COMPLETE_SYNC;
+    assert(app_manager_navigate_async(&request, _completion,
+                                      &s_completion_count) == ESP_OK);
+    _run_all_posts();
+    assert(atomic_load(&s_completion_count) == 2U);
+}
+
 static void _test_deinit_finishes_pending(void)
 {
     app_manager_nav_request_t request = _request();
@@ -956,6 +1122,12 @@ int main(void)
     _test_timeout_after_execution();
     _reset_observation();
     _test_screen_pause_drains_admitted_navigation();
+    _reset_observation();
+    _test_suspend_gate_admits_completion_chain();
+    _reset_observation();
+    _test_suspend_gate_timeout_reopens_admission();
+    _reset_observation();
+    _test_suspend_gate_drains_and_reopens();
     _reset_observation();
     _test_deinit_finishes_pending();
     assert(app_manager_navigation_init() == ESP_OK);

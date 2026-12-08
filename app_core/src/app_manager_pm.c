@@ -292,6 +292,14 @@ static esp_err_t _control_rollback_resume_to_sleep(void)
         result = ESP_FAIL;
         LOG_W("screen sleep rollback did not reach suspended state");
     }
+    if (app_manager_control_screen_is_canonical_sleep())
+    {
+        app_manager_display_sleep_commit();
+    }
+    else
+    {
+        app_manager_display_sleep_abort();
+    }
     return result;
 }
 static void _control_recover_failed_resume(void)
@@ -396,9 +404,11 @@ esp_err_t app_manager_control_suspend_hardware(void)
     result = s_screen_ops.suspend();
     if (result == ESP_OK && app_manager_control_screen_is_canonical_sleep())
     {
+        app_manager_display_sleep_commit();
         return ESP_OK;
     }
 
+    app_manager_display_sleep_abort();
     esp_err_t transition_error = result != ESP_OK ? result : ESP_FAIL;
     esp_err_t rollback_result = _control_resume_hardware();
     if (app_manager_control_screen_is_canonical_sleep())
@@ -409,6 +419,7 @@ esp_err_t app_manager_control_suspend_hardware(void)
         app_manager_control_state_set(APP_MANAGER_PM_SCREEN_OFF);
         atomic_store_explicit(&s_touch_restore_pending, false,
                               memory_order_release);
+        app_manager_display_sleep_commit();
     }
     else if (rollback_result != ESP_OK)
     {

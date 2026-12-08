@@ -292,7 +292,8 @@ Resource placement rules:
   navigation, app switching and screen pause/resume for the lifetime of the Page
   instance. Pages still create their UI from a clean tree in `ONMOUNT`; no page
   code needs to retain LVGL pointers. `ONNEWINTENT` discards a pending scroll
-  snapshot because new arguments define a new content intent.
+  snapshot only when argument presence or content changes; an argument-less or
+  identical-intent reentry preserves the snapshot.
 
 ## 7. Per-Page Screen and Transition Engine
 
@@ -669,11 +670,14 @@ restores it after `audio_service_init()` and clears it on a factory reset.
 distinction between a drag preview and a committed level without knowing where
 the level is stored.
 
-Gating and ownership follow the task switcher: pulling down is allowed only when
-the Screen is stable, with no transition, not suspended and with the task
-switcher invisible; navigation begin hides it synchronously (cancelling the
-transition); screen suspend cancels the animation and hides it; deinit cancels
-the animation first and then releases the surface and the capture band.
+Gating and ownership follow the task switcher: the capture band remains
+clickable while a system surface is above it, and the press-time readiness
+check rejects a pull while the task switcher is visible, a transition runs, or
+the Screen is not active. The band is therefore not hidden by a cached
+"switcher visible" flag; navigation begin hides the surface synchronously
+(cancelling the transition); screen suspend pauses the Page first and then
+cancels the animation and hides the surface; deinit cancels the animation first
+and then releases the surface and the capture band.
 
 Runtime switch and public API:
 
@@ -705,9 +709,11 @@ fade-in of the content column, within the resolved `micro` motion budget.
 
 Input ownership covers the complete physical key sequence. On the first
 DOWN/CLICK/LONG_PRESS while the surface is visible, App Manager consumes the
-event and posts the dismiss. The following UP and CLICK are also consumed, so
-POWER cannot turn the screen off and HOME cannot navigate after dismissing the
-surface; a long press consumes its trailing UP without producing a click.
+event, posts the dismiss and still notifies PM user activity, so a dimmed panel
+wakes even though the key never reaches the normal PM input path. The following
+UP and CLICK are also consumed, so POWER cannot turn the screen off and HOME
+cannot navigate after dismissing the surface; a long press consumes its trailing
+UP without producing a click.
 
 The power bridge calls `app_manager_charging_update(info)` from the publisher
 task. The first valid charging snapshot after initialization is treated as a
@@ -717,11 +723,18 @@ falls and rises again. While visible, later snapshots update the percentage in
 place; an unknown percentage (`battery_percent < 0`) renders as `--` rather
 than a false `0%`. An invalid snapshot (`valid == false`) keeps the last valid
 charging state latched instead of hiding the surface on a transient PMU sample
-failure. Screen suspend hides the surface and cancels queued UI work without
-clearing the session latch, so a wake does not replay it. If a screen-resume
-request is rejected while suspended, the session stays latched and later
-charging snapshots retry the resume before showing the surface. Deinit runs on
-the LVGL worker and deletes the surface tree before presentation teardown.
+failure. A falling edge owns a generation-checked dismiss transaction: a
+failed post keeps the generation latch, and the next charging snapshot retries
+the dismiss; a new rising edge, screen suspend, or deinit also clears the latch.
+The show path revalidates the generation after publishing `visible`, so an
+unplug during the show window cannot leave a stale opaque surface. Screen suspend
+hides the surface and cancels queued UI work without clearing the session latch,
+so a normal wake does not replay it. If the screen sleep transaction aborts, the
+adapter's surface snapshot calls the charging resume path and restores the
+session that was visible before the failed suspend. If a screen-resume request
+is rejected while suspended, the session stays latched and later charging
+snapshots retry the resume before showing the surface. Deinit runs on the LVGL
+worker and deletes the surface tree before presentation teardown.
 
 ```c
 esp_err_t app_manager_charging_update(const app_manager_charging_info_t *info);
@@ -927,9 +940,11 @@ task from before opening) and closes the switcher when done. Ordinary
 navigation hides the switcher synchronously before execution; an `EXIT` issued
 by the switcher itself stays visible through the command-level
 `keep_switcher_alive` flag and shows a busy shell, then rebuilds in place after
-completion or failure. screen suspend first cancels the pointer sequence,
-clears the rows and the busy shell and hides the surface (the root skeleton is
-kept), and only then enters page PAUSE; after resume it stays closed.
+completion or failure. screen suspend disables touch and suspends edge back,
+pauses the Page, then cancels the pointer sequence, clears the rows and the busy
+shell and hides the surface (the root skeleton is kept); after resume it stays
+closed. A direct dismissal (backdrop, current row or edge back) does not hide the
+control-center capture band; the band remains ready for the next pull.
 deinit deletes the switcher and the presentation Sys
 Layer objects.
 
@@ -949,16 +964,26 @@ before continuing.
 Screen suspend plays no animation:
 
 ```text
+close navigation/system-surface admission and drain admitted commands
+disable touch, suspend edge back
 fast-forward the current animation and commit the stable target
 current PAUSE
 load neutral
 current UNMOUNT, delete the Page Screen
 save the running App count snapshot
-close Screen access admission and drain in-flight access
+snapshot visible system surfaces, then hide them
+reject new Screen access and wait for admitted access
 pause LVGL adapter
 wait for panel IO / DMA fence
 commit hardware suspend
 ```
+
+The surface snapshot is cleared when the hardware suspend commits or when a
+successful abort refresh consumes it. If the transaction aborts, the next
+successful refresh restores the control center, then the task switcher, then
+the charging surface that was visible before the failed suspend, after the
+no-touch tail has closed input-owned surfaces. A normal wake keeps the surfaces
+closed.
 
 Screen resume likewise plays no animation:
 
@@ -985,19 +1010,21 @@ is:
 2. edge back stops admission; navigation stops admission, drains commands and
    fast-forwards the last animation;
 3. lifecycle enters CLOSED and waits for admitted access to leave;
-4. the UI worker deinits, in order, the control center, the task switcher,
-   lifecycle (PAUSE/UNMOUNT/STOP, delete Screens, release runtime nodes), the
-   edge back objects and presentation (neutral Screen, barrier, completion
-   timer);
+4. the UI worker deinits, in order, the charging surface, control center, task
+   switcher, lifecycle (PAUSE/UNMOUNT/STOP, delete Screens, release runtime
+   nodes), the edge back objects and presentation (neutral Screen, barrier,
+   completion timer);
 5. reset the registry, close the mailbox and release the command pool;
 6. pause and fence the LVGL adapter and release themes and fonts (the adapter
    VFS stays mounted);
 7. deinit the LVGL adapter;
 8. release the resource mappings (mmap assets).
 
-A cleanup failure at any step keeps the corresponding ready/ownership state; a
-further `app_manager_deinit()` call keeps retrying. Cold start, Screen resume
-and deinit play no page animation.
+A cleanup failure at any step keeps the corresponding ready/ownership state.
+Once the mailbox shutdown call has started, a further `app_manager_deinit()`
+retries through `mailbox_shutdown_call` even if the lifecycle stage is already
+retired; it never uses a normal `ui_call` after admission has closed. Cold
+start, Screen resume and deinit play no page animation.
 
 ## 11. Display and PM Cooperation
 

@@ -155,6 +155,9 @@ esp_err_t app_manager_display_diagnostics_wait_for_presentation(
 /**
  * @brief Stop benchmark tracking and return its aggregated results.
  *
+ * An in-flight transition sample is discarded when tracking stops; it is not
+ * counted as a completed or cancelled transition.
+ *
  * @param report receives the completed benchmark result.
  * @return ESP_OK when tracking stops; ESP_ERR_INVALID_ARG when report is NULL;
  *         ESP_ERR_INVALID_STATE when no benchmark is active; otherwise an

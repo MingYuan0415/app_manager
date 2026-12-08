@@ -55,10 +55,15 @@ static SemaphoreHandle_t s_lock;
 #endif
 static atomic_bool s_initialized;
 static atomic_bool s_accepting;
+static atomic_bool s_suspend_gate;
+static atomic_bool s_shutting_down;
 static atomic_uint s_api_users;
 static atomic_uint s_sync_waiters;
+static atomic_uint s_completion_depth;
 static uint32_t s_epoch;
 static uint32_t s_pending_count;
+
+#define NAV_SUSPEND_TIMEOUT_MS 2000U
 
 static void _navigation_execute(void *context);
 
@@ -131,13 +136,23 @@ static void _navigation_free_locked(navigation_command_t *command)
     command->result = ESP_OK;
 }
 
+static bool _navigation_admission_allowed(void)
+{
+    const bool worker_chain =
+        atomic_load(&s_completion_depth) != 0U &&
+        app_manager_mailbox_is_worker();
+    return atomic_load(&s_initialized) &&
+           !atomic_load(&s_shutting_down) &&
+           (atomic_load(&s_accepting) || worker_chain);
+}
+
 static bool _navigation_access_begin(void)
 {
-    bool admitted = atomic_load(&s_initialized) && atomic_load(&s_accepting);
+    bool admitted = _navigation_admission_allowed();
     if (admitted)
     {
         atomic_fetch_add(&s_api_users, 1U);
-        admitted = atomic_load(&s_initialized) && atomic_load(&s_accepting);
+        admitted = _navigation_admission_allowed();
         if (!admitted)
         {
             atomic_fetch_sub(&s_api_users, 1U);
@@ -252,6 +267,10 @@ static void _navigation_complete(esp_err_t result, void *context)
     {
         completion = command->completion;
         completion_context = command->completion_context;
+        if (completion != NULL)
+        {
+            atomic_fetch_add(&s_completion_depth, 1U);
+        }
         _navigation_free_locked(command);
     }
     xSemaphoreGive(s_lock);
@@ -276,6 +295,12 @@ static void _navigation_complete(esp_err_t result, void *context)
     if (!synchronous && completion != NULL)
     {
         completion(result, completion_context);
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        if (atomic_load(&s_completion_depth) > 0U)
+        {
+            atomic_fetch_sub(&s_completion_depth, 1U);
+        }
+        xSemaphoreGive(s_lock);
     }
 }
 
@@ -425,7 +450,7 @@ static esp_err_t _navigation_submit(const app_manager_nav_request_t *request,
 
     xSemaphoreTake(s_lock, portMAX_DELAY);
     lock_owned = true;
-    if (!atomic_load(&s_accepting))
+    if (!_navigation_admission_allowed())
     {
         goto exit;
     }
@@ -452,6 +477,80 @@ static esp_err_t _navigation_finish_on_ui(void *context)
 {
     (void)context;
     app_manager_navigation_finish_transition();
+    return ESP_OK;
+}
+
+static bool _navigation_wait_for_drain(void)
+{
+    for (uint32_t elapsed = 0U; elapsed < NAV_SUSPEND_TIMEOUT_MS; ++elapsed)
+    {
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        const bool drained = s_pending_count == 0U &&
+                             atomic_load(&s_api_users) == 0U &&
+                             atomic_load(&s_completion_depth) == 0U;
+        xSemaphoreGive(s_lock);
+        if (drained)
+        {
+            return true;
+        }
+#ifndef HOST_TEST
+        vTaskDelay(1);
+#else
+        usleep(1000);
+#endif
+    }
+    return false;
+}
+
+esp_err_t app_manager_navigation_suspend_begin(void)
+{
+    if (!atomic_load(&s_initialized) ||
+            atomic_load(&s_shutting_down) ||
+            app_manager_mailbox_is_worker())
+    {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    if (atomic_load(&s_suspend_gate))
+    {
+        xSemaphoreGive(s_lock);
+        return ESP_OK;
+    }
+    atomic_store(&s_suspend_gate, true);
+    atomic_store(&s_accepting, false);
+    xSemaphoreGive(s_lock);
+
+    if (!_navigation_wait_for_drain())
+    {
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        atomic_store(&s_suspend_gate, false);
+        if (!atomic_load(&s_shutting_down))
+        {
+            atomic_store(&s_accepting, true);
+        }
+        xSemaphoreGive(s_lock);
+        return ESP_ERR_TIMEOUT;
+    }
+    return ESP_OK;
+}
+
+esp_err_t app_manager_navigation_suspend_end(void)
+{
+    if (!atomic_load(&s_initialized))
+    {
+        return ESP_OK;
+    }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    if (atomic_load(&s_suspend_gate))
+    {
+        atomic_store(&s_suspend_gate, false);
+        if (!atomic_load(&s_shutting_down))
+        {
+            atomic_store(&s_accepting, true);
+        }
+    }
+    xSemaphoreGive(s_lock);
     return ESP_OK;
 }
 
@@ -552,6 +651,9 @@ esp_err_t app_manager_navigation_init(void)
     }
     atomic_store(&s_api_users, 0U);
     atomic_store(&s_sync_waiters, 0U);
+    atomic_store(&s_completion_depth, 0U);
+    atomic_store(&s_suspend_gate, false);
+    atomic_store(&s_shutting_down, false);
     s_pending_count = 0U;
     if (s_epoch == 0U)
     {
@@ -587,6 +689,7 @@ esp_err_t app_manager_navigation_deinit(void)
     }
 
     xSemaphoreTake(s_lock, portMAX_DELAY);
+    atomic_store(&s_shutting_down, true);
     atomic_store(&s_accepting, false);
     xSemaphoreGive(s_lock);
     _navigation_wait_for_counter(&s_api_users);
@@ -597,6 +700,7 @@ esp_err_t app_manager_navigation_deinit(void)
         return result;
     }
     _navigation_wait_for_counter(&s_sync_waiters);
+    _navigation_wait_for_counter(&s_completion_depth);
 
     xSemaphoreTake(s_lock, portMAX_DELAY);
     lock_owned = true;
@@ -627,6 +731,13 @@ exit:
     }
     return result;
 }
+
+#ifdef HOST_TEST
+bool app_manager_navigation_host_gate_closed(void)
+{
+    return atomic_load(&s_suspend_gate);
+}
+#endif
 
 void app_manager_navigation_finish_transition(void)
 {

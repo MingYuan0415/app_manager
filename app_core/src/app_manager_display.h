@@ -53,4 +53,22 @@ esp_err_t app_manager_display_disable_startup_touch(void);
  */
 bool app_manager_display_is_sleeping(void);
 
+/**
+ * @brief Commit a screen sleep transaction after the panel is off.
+ *
+ * Drops the pre-sleep surface snapshot so a later wake starts from the normal
+ * resumed UI instead of restoring closed system surfaces.
+ */
+void app_manager_display_sleep_commit(void);
+
+/**
+ * @brief Mark a screen sleep transaction as aborted.
+ *
+ * The next successful refresh restores the control center, task switcher and
+ * charging surface that were visible before the failed suspend, in that order,
+ * after its no-touch tail has closed input-owned surfaces. The snapshot is
+ * consumed by that refresh.
+ */
+void app_manager_display_sleep_abort(void);
+
 #endif /* __APP_MANAGER_DISPLAY_H__ */

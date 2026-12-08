@@ -67,11 +67,13 @@ static atomic_flag s_cleanup_busy = ATOMIC_FLAG_INIT;
 static bool s_theme_ready;
 static bool s_adapter_ready;
 static bool s_mailbox_ready;
+static bool s_mailbox_shutdown_started;
 static bool s_registry_ready;
 static bool s_presentation_ready;
 static bool s_lifecycle_ready;
 static bool s_navigation_ready;
 static bool s_gesture_ready;
+static bool s_gesture_shutdown_done;
 static bool s_switcher_ready;
 static bool s_control_center_ready;
 static bool s_charging_ready;
@@ -85,6 +87,11 @@ static lv_indev_t *s_touch;
 static atomic_bool s_display_sleeping;
 static atomic_bool s_display_fenced;
 static atomic_bool s_initial_display_committed;
+static atomic_bool s_sleep_surface_snapshot_valid;
+static atomic_bool s_restore_surfaces_after_abort;
+static atomic_bool s_sleep_cc_visible;
+static atomic_bool s_sleep_switcher_visible;
+static atomic_bool s_sleep_charging_visible;
 /* The completion ISR only reports flush-ready. Keep the first synchronous
  * submission error in the UI worker so a failed refresh is not made visible. */
 static atomic_bool s_refresh_capture_active;
@@ -226,13 +233,33 @@ static esp_err_t _app_adapter_pause_lifecycle_on_ui(void *arg)
     {
         return ESP_ERR_INVALID_STATE;
     }
-    app_manager_charging_screen_suspend();
     app_manager_back_gesture_screen_suspend();
-    app_manager_task_switcher_screen_suspend();
-    app_manager_control_center_screen_suspend();
     lv_indev_enable(s_touch, false);
     lv_indev_reset(s_touch, NULL);
-    return app_manager_lifecycle_screen_pause();
+    const esp_err_t result = app_manager_lifecycle_screen_pause();
+    if (result != ESP_OK)
+    {
+        return result;
+    }
+    if (!atomic_load_explicit(&s_sleep_surface_snapshot_valid,
+                              memory_order_acquire))
+    {
+        atomic_store_explicit(&s_sleep_cc_visible,
+                              app_manager_control_center_is_visible(),
+                              memory_order_release);
+        atomic_store_explicit(&s_sleep_switcher_visible,
+                              app_manager_task_switcher_is_visible(),
+                              memory_order_release);
+        atomic_store_explicit(&s_sleep_charging_visible,
+                              app_manager_charging_should_restore(),
+                              memory_order_release);
+        atomic_store_explicit(&s_sleep_surface_snapshot_valid, true,
+                              memory_order_release);
+    }
+    app_manager_charging_screen_suspend();
+    app_manager_task_switcher_screen_suspend();
+    app_manager_control_center_screen_suspend();
+    return ESP_OK;
 }
 
 static esp_err_t _app_adapter_pause_and_fence(void)
@@ -274,6 +301,13 @@ static esp_err_t _app_adapter_pause_and_fence(void)
 
 static esp_err_t _app_adapter_restore_prepare_failure(esp_err_t primary_error)
 {
+    if (atomic_load_explicit(&s_sleep_surface_snapshot_valid,
+                             memory_order_acquire))
+    {
+        atomic_store_explicit(&s_restore_surfaces_after_abort, true,
+                              memory_order_release);
+    }
+
     if (atomic_load_explicit(&s_display_sleeping, memory_order_acquire))
     {
         return primary_error;
@@ -286,7 +320,40 @@ static esp_err_t _app_adapter_restore_prepare_failure(esp_err_t primary_error)
     {
         return restore_result;
     }
+    (void)app_manager_navigation_suspend_end();
     return primary_error;
+}
+
+static void _app_adapter_restore_surfaces_on_ui(void)
+{
+    if (!atomic_load_explicit(&s_sleep_surface_snapshot_valid,
+                              memory_order_acquire))
+    {
+        atomic_store_explicit(&s_restore_surfaces_after_abort, false,
+                              memory_order_release);
+        return;
+    }
+    if (atomic_load_explicit(&s_sleep_cc_visible, memory_order_acquire))
+    {
+        (void)app_manager_control_center_show();
+    }
+    if (atomic_load_explicit(&s_sleep_switcher_visible,
+                             memory_order_acquire))
+    {
+        (void)app_manager_task_switcher_show();
+    }
+    if (atomic_load_explicit(&s_sleep_charging_visible,
+                             memory_order_acquire))
+    {
+        app_manager_charging_screen_resume();
+    }
+    atomic_store(&s_sleep_cc_visible, false);
+    atomic_store(&s_sleep_switcher_visible, false);
+    atomic_store(&s_sleep_charging_visible, false);
+    atomic_store_explicit(&s_sleep_surface_snapshot_valid, false,
+                          memory_order_release);
+    atomic_store_explicit(&s_restore_surfaces_after_abort, false,
+                          memory_order_release);
 }
 
 static esp_err_t _app_adapter_refresh_on_ui(void *arg)
@@ -308,6 +375,21 @@ static esp_err_t _app_adapter_refresh_on_ui(void *arg)
     if (screen == NULL)
     {
         return ESP_ERR_INVALID_STATE;
+    }
+
+    if (!enable_touch)
+    {
+        /* Close input-owned surfaces before restoring the sleeping snapshot,
+         * so the restored CC is not suspended again by this same refresh. */
+        app_manager_back_gesture_screen_suspend();
+        app_manager_control_center_screen_suspend();
+        lv_indev_reset(s_touch, NULL);
+        lv_indev_enable(s_touch, false);
+    }
+    if (atomic_load_explicit(&s_restore_surfaces_after_abort,
+                             memory_order_acquire))
+    {
+        _app_adapter_restore_surfaces_on_ui();
     }
 
     atomic_store_explicit(&s_refresh_capture_error, ESP_OK,
@@ -337,10 +419,6 @@ static esp_err_t _app_adapter_refresh_on_ui(void *arg)
     {
         return _app_adapter_enable_touch_on_ui(NULL);
     }
-    app_manager_back_gesture_screen_suspend();
-    app_manager_control_center_screen_suspend();
-    lv_indev_reset(s_touch, NULL);
-    lv_indev_enable(s_touch, false);
     return ESP_OK;
 }
 
@@ -355,15 +433,22 @@ esp_err_t app_manager_display_sleep_prepare(void)
         return _app_adapter_pause_and_fence();
     }
 
-    esp_err_t result = app_manager_ui_call(_app_adapter_pause_lifecycle_on_ui,
-                                           NULL, UINT32_MAX);
+    esp_err_t result = app_manager_navigation_suspend_begin();
     if (result != ESP_OK)
     {
+        return result;
+    }
+    result = app_manager_ui_call(_app_adapter_pause_lifecycle_on_ui,
+                                 NULL, UINT32_MAX);
+    if (result != ESP_OK)
+    {
+        (void)app_manager_navigation_suspend_end();
         return result;
     }
     result = app_manager_lifecycle_screen_access_wait();
     if (result != ESP_OK)
     {
+        result = _app_adapter_restore_prepare_failure(result);
         return result;
     }
     result = _app_adapter_pause_and_fence();
@@ -407,7 +492,13 @@ esp_err_t app_manager_display_refresh_and_enable_touch(void)
     {
         return ESP_ERR_INVALID_STATE;
     }
-    return app_manager_ui_call(_app_adapter_refresh_on_ui, NULL, UINT32_MAX);
+    const esp_err_t result = app_manager_ui_call(_app_adapter_refresh_on_ui,
+        NULL, UINT32_MAX);
+    if (result == ESP_OK)
+    {
+        (void)app_manager_navigation_suspend_end();
+    }
+    return result;
 }
 
 esp_err_t app_manager_display_refresh_without_touch(void)
@@ -417,8 +508,14 @@ esp_err_t app_manager_display_refresh_without_touch(void)
         return ESP_ERR_INVALID_STATE;
     }
     const bool enable_touch = false;
-    return app_manager_ui_call(_app_adapter_refresh_on_ui,
-                               (void *)&enable_touch, UINT32_MAX);
+    const esp_err_t result = app_manager_ui_call(_app_adapter_refresh_on_ui,
+        (void *)&enable_touch,
+        UINT32_MAX);
+    if (result == ESP_OK)
+    {
+        (void)app_manager_navigation_suspend_end();
+    }
+    return result;
 }
 
 esp_err_t app_manager_display_enable_touch(void)
@@ -428,8 +525,13 @@ esp_err_t app_manager_display_enable_touch(void)
     {
         return ESP_ERR_INVALID_STATE;
     }
-    return app_manager_ui_call(_app_adapter_enable_touch_on_ui,
-                               NULL, UINT32_MAX);
+    const esp_err_t result = app_manager_ui_call(_app_adapter_enable_touch_on_ui,
+        NULL, UINT32_MAX);
+    if (result == ESP_OK)
+    {
+        (void)app_manager_navigation_suspend_end();
+    }
+    return result;
 }
 
 esp_err_t app_manager_display_commit_initial(void)
@@ -475,6 +577,27 @@ esp_err_t app_manager_display_disable_startup_touch(void)
 bool app_manager_display_is_sleeping(void)
 {
     return atomic_load_explicit(&s_display_sleeping, memory_order_acquire);
+}
+
+void app_manager_display_sleep_commit(void)
+{
+    atomic_store(&s_sleep_cc_visible, false);
+    atomic_store(&s_sleep_switcher_visible, false);
+    atomic_store(&s_sleep_charging_visible, false);
+    atomic_store_explicit(&s_sleep_surface_snapshot_valid, false,
+                          memory_order_release);
+    atomic_store_explicit(&s_restore_surfaces_after_abort, false,
+                          memory_order_release);
+}
+
+void app_manager_display_sleep_abort(void)
+{
+    if (atomic_load_explicit(&s_sleep_surface_snapshot_valid,
+                             memory_order_acquire))
+    {
+        atomic_store_explicit(&s_restore_surfaces_after_abort, true,
+                              memory_order_release);
+    }
 }
 
 esp_err_t app_manager_get_image(uint32_t semantic_id,
@@ -789,13 +912,14 @@ static esp_err_t _app_adapter_cleanup_services(void)
         }
         s_control_ready = false;
     }
-    if (s_gesture_ready)
+    if (s_gesture_ready && !s_gesture_shutdown_done)
     {
         result = app_manager_back_gesture_shutdown_begin();
         if (result != ESP_OK)
         {
             return result;
         }
+        s_gesture_shutdown_done = true;
     }
     if (s_navigation_ready)
     {
@@ -806,18 +930,50 @@ static esp_err_t _app_adapter_cleanup_services(void)
         }
         s_navigation_ready = false;
     }
-    if (s_lifecycle_ready && s_mailbox_ready)
+    const bool ui_teardown_pending = s_charging_ready ||
+                                     s_control_center_ready ||
+                                     s_switcher_ready ||
+                                     s_lifecycle_ready ||
+                                     s_gesture_ready ||
+                                     s_presentation_ready;
+    if (s_mailbox_ready && ui_teardown_pending)
     {
-        result = app_manager_lifecycle_shutdown_begin_and_wait();
-        if (result != ESP_OK)
+        if (s_lifecycle_ready)
         {
-            return result;
+            result = app_manager_lifecycle_shutdown_begin_and_wait();
+            if (result != ESP_OK)
+            {
+                return result;
+            }
+            s_mailbox_shutdown_started = true;
+            result = app_manager_mailbox_shutdown_call(
+                         _app_adapter_runtime_deinit_on_ui, NULL);
+            if (result != ESP_OK)
+            {
+                return result;
+            }
         }
-        result = app_manager_mailbox_shutdown_call(
-                     _app_adapter_runtime_deinit_on_ui, NULL);
-        if (result != ESP_OK)
+        else if (s_mailbox_shutdown_started)
         {
-            return result;
+            /* Admission is already closed; a UI call would be rejected, but
+             * mailbox_shutdown_call can still drive the remaining teardown. */
+            result = app_manager_mailbox_shutdown_call(
+                         _app_adapter_runtime_deinit_on_ui, NULL);
+            if (result != ESP_OK)
+            {
+                return result;
+            }
+        }
+        else
+        {
+            /* Init failed before lifecycle shutdown; admission is still open
+             * and there is no lifecycle state to drain. */
+            result = app_manager_ui_call(_app_adapter_runtime_deinit_on_ui,
+                                         NULL, UINT32_MAX);
+            if (result != ESP_OK)
+            {
+                return result;
+            }
         }
     }
     else if (s_lifecycle_ready)
@@ -829,15 +985,6 @@ static esp_err_t _app_adapter_cleanup_services(void)
         }
         app_manager_lifecycle_force_deinit();
         s_lifecycle_ready = false;
-    }
-    if (s_presentation_ready && s_mailbox_ready)
-    {
-        result = app_manager_ui_call(_app_adapter_runtime_deinit_on_ui,
-                                     NULL, UINT32_MAX);
-        if (result != ESP_OK)
-        {
-            return result;
-        }
     }
     if (s_presentation_ready)
     {
@@ -1013,10 +1160,20 @@ exit:
 
 static bool _app_adapter_config_valid(const app_manager_config_t *config)
 {
+#if CONFIG_ESP_LVGL_ADAPTER_ENABLE_FS
     bool resources_valid = config != NULL &&
                            config->resource_file_count > 0U &&
                            (config->image_resource_count == 0U ||
                             config->image_resources != NULL);
+#else
+    /* Without the mmap filesystem the generated resource count is zero and no
+     * image binding can be resolved. Non-FS builds require FreeType disabled:
+     * enabling FreeType without FS is rejected by the compile-time guard at
+     * the top of this file, and the non-FS font loader has no backing store. */
+    bool resources_valid = config != NULL &&
+                           config->resource_file_count == 0U &&
+                           config->image_resource_count == 0U;
+#endif
     if (resources_valid)
     {
         for (size_t index = 0U; index < config->image_resource_count; ++index)
@@ -1032,7 +1189,10 @@ static bool _app_adapter_config_valid(const app_manager_config_t *config)
             }
         }
     }
-    return resources_valid && config->disp_port != NULL &&
+    return resources_valid &&
+           (config->font_sizes == NULL ||
+            config->font_count == APP_THEME_FONT_MAX) &&
+           config->disp_port != NULL &&
            config->disp_port->panel != NULL &&
            config->disp_port->panel_io != NULL &&
            config->disp_port->touch != NULL &&
@@ -1090,7 +1250,9 @@ static bool _app_adapter_transition_equal(
 
 const app_manager_device_info_t *app_manager_get_device_info(void)
 {
-    return s_active_config_valid ? &s_active_config.device_info : NULL;
+    return s_active_config_valid &&
+           atomic_load(&s_state) == APP_ADAPTER_READY ?
+           &s_active_config.device_info : NULL;
 }
 
 static bool _app_adapter_config_equal(const app_manager_config_t *config)
@@ -1163,21 +1325,35 @@ static bool _app_adapter_config_equal(const app_manager_config_t *config)
            config->control_task_priority == active->control_task_priority;
 }
 
+static void _app_adapter_clear_device_info(void)
+{
+    s_active_config_valid = false;
+    s_active_config.device_info.panel = NULL;
+    s_active_config.device_info.platform = NULL;
+}
+
 static void _app_adapter_reset_runtime(void)
 {
     s_theme_ready = false;
     s_adapter_ready = false;
     s_mailbox_ready = false;
+    s_mailbox_shutdown_started = false;
     s_registry_ready = false;
     s_presentation_ready = false;
     s_lifecycle_ready = false;
     s_navigation_ready = false;
     s_gesture_ready = false;
+    s_gesture_shutdown_done = false;
     s_switcher_ready = false;
     s_control_center_ready = false;
     s_charging_ready = false;
     s_control_ready = false;
-    s_active_config_valid = false;
+    _app_adapter_clear_device_info();
+    atomic_store(&s_sleep_cc_visible, false);
+    atomic_store(&s_sleep_switcher_visible, false);
+    atomic_store(&s_sleep_charging_visible, false);
+    atomic_store(&s_sleep_surface_snapshot_valid, false);
+    atomic_store(&s_restore_surfaces_after_abort, false);
     s_active_config = (app_manager_config_t)
     {
         0
@@ -1524,6 +1700,7 @@ esp_err_t app_manager_deinit(void)
     int state = atomic_load(&s_state);
     if (state == APP_ADAPTER_UNINITIALIZED)
     {
+        _app_adapter_clear_device_info();
         return ESP_OK;
     }
     if (state == APP_ADAPTER_INITIALIZING)
@@ -1543,6 +1720,7 @@ esp_err_t app_manager_deinit(void)
     esp_err_t result = _app_adapter_cleanup();
     if (result == ESP_OK)
     {
+        _app_adapter_clear_device_info();
         atomic_store(&s_state, APP_ADAPTER_UNINITIALIZED);
     }
     return result;

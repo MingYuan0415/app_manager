@@ -4,6 +4,7 @@
 #include "app_manager_display_diagnostics_priv.h"
 
 #if CONFIG_APP_MANAGER_DISPLAY_DIAGNOSTICS
+#include "app_manager_mailbox.h"
 #include "esp_heap_caps.h"
 #include "esp_lv_adapter.h"
 #include "esp_memory_utils.h"
@@ -663,6 +664,23 @@ static void _app_manager_display_diagnostics_finish_transition(
                           memory_order_relaxed);
 }
 
+static void _app_manager_display_diagnostics_abandon_transition(void)
+{
+    if (!atomic_exchange_explicit(&s_transition_active, false,
+                                  memory_order_acq_rel))
+    {
+        return;
+    }
+    atomic_store_explicit(&s_transition_effect_index, -1,
+                          memory_order_relaxed);
+    atomic_store_explicit(&s_transition_presentation_pending, false,
+                          memory_order_relaxed);
+    atomic_store_explicit(&s_transition_start_us, 0, memory_order_relaxed);
+    atomic_store_explicit(&s_last_final_submit_us, 0, memory_order_relaxed);
+    atomic_store_explicit(&s_consecutive_long_intervals, 0U,
+                          memory_order_relaxed);
+}
+
 void app_manager_display_diagnostics_snapshot_prepare_started(
     app_manager_transition_effect_t effect)
 {
@@ -785,6 +803,12 @@ esp_err_t app_manager_display_diagnostics_wait_for_presentation(
     if (timeout_ms == 0U)
     {
         return ESP_ERR_INVALID_ARG;
+    }
+    if (app_manager_mailbox_is_worker())
+    {
+        /* The final-submit flag is cleared by the LVGL flush path; waiting on
+         * the flush worker would deadlock. */
+        return ESP_ERR_INVALID_STATE;
     }
     if (!_app_manager_display_diagnostics_api_enter())
     {
@@ -1634,6 +1658,7 @@ esp_err_t app_manager_display_diagnostics_end_benchmark(
     {
         vTaskDelay(1U);
     }
+    _app_manager_display_diagnostics_abandon_transition();
     _app_manager_display_diagnostics_reset_spans();
     memset(report, 0, sizeof(*report));
     report->render_task_core_id = -1;

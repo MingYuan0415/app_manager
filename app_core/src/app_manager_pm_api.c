@@ -151,6 +151,10 @@ esp_err_t app_manager_input_inject(app_manager_key_t key,
      * PM policy and turn the screen off or navigate. */
     if (app_manager_charging_handle_key(key, event))
     {
+        /* The charging surface owns the key sequence, but the user activity
+         * still needs to reach PM so a dimmed panel wakes and the inactivity
+         * timer restarts. */
+        (void)app_manager_pm_notify_user_activity();
         return ESP_OK;
     }
     control_command_t command =
@@ -197,6 +201,9 @@ bool IRAM_ATTR app_manager_pm_notify_user_activity_from_isr(void)
     {
         atomic_store(&s_wake_pending, true);
     }
+#if !defined(HOST_TEST) && defined(ESP_PLATFORM)
+    portYIELD_FROM_ISR(task_woken);
+#endif
     app_manager_control_access_end();
     return true;
 }
@@ -240,6 +247,9 @@ bool IRAM_ATTR app_manager_control_notify_touch_activity_from_isr(void)
         atomic_store(&s_touch_pending_generation, generation);
         atomic_store(&s_touch_pending, true);
     }
+#if !defined(HOST_TEST) && defined(ESP_PLATFORM)
+    portYIELD_FROM_ISR(task_woken);
+#endif
     accepted = true;
 
 exit:

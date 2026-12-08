@@ -31,7 +31,8 @@ esp_err_t app_manager_init(const struct app_manager_config *cfg);
  * The struct is copied, but its string fields remain caller-owned and must stay
  * valid for the application-manager lifetime.
  *
- * @return Device info, or NULL before initialization.
+ * @return Device info while initialized; NULL before initialization, during
+ *         initialization/deinitialization, and after deinit.
  */
 const app_manager_device_info_t *app_manager_get_device_info(void);
 /**

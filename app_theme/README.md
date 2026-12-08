@@ -37,14 +37,17 @@ blending.
 
 ## Configuration and Dependencies
 
-- `idf_component.yml`: `idf: ">=5.0"`, `espressif/esp_lvgl_adapter: "0.7.3"`;
-  the root project pins `lvgl/lvgl` 9.6 in the per-target
-  `dependencies.lock.<target>`, and the local theme copy checks the version at
-  compile time.
+- `idf_component.yml`: `idf: ">=5.0"`; the root project pins `lvgl/lvgl` 9.6
+  in the per-target `dependencies.lock.<target>`, and the local theme copy
+  checks the version at compile time.
 - CMake: `REQUIRES lvgl__lvgl`.
 - `resource_manifest.cmake` registers `assets/font.ttf` and the `0x57D0`
   charging icon (`assets/charging.svg`, 96×96) as build resource records; the
   assembly layer loads the font and binds it to the font roles.
+- `assets/font.ttf` is the unmodified Alibaba PuHuiTi 3.55 Regular font,
+  copyright Alibaba (China) Co., Ltd. It is used under the Alibaba PuHuiTi 3.0
+  legal notice reproduced in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md);
+  keep the embedded copyright notice intact when updating the asset.
 - Built-in LVGL themes are disabled in `sdkconfig.defaults`. `src/app_theme_lvgl.c`
   compiles the project-owned `src/lv_theme_default_local.inc` copy of the pinned
   LVGL 9.6 default theme with a theme-only widget mask, so widget Kconfig options

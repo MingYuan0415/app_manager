@@ -148,6 +148,14 @@ esp_err_t app_manager_display_sleep_prepare(void)
     return ESP_OK;
 }
 
+void app_manager_display_sleep_commit(void)
+{
+}
+
+void app_manager_display_sleep_abort(void)
+{
+}
+
 esp_err_t app_manager_display_sleep_recover(void)
 {
     if (!atomic_load(&s_adapter_sleeping))

@@ -25,7 +25,10 @@ typedef struct app_manager_charging_state
     atomic_bool session_shown;
     atomic_bool refresh_pending;
     atomic_bool resume_pending;
+    atomic_bool show_inflight;
+    atomic_bool dismiss_inflight;
     atomic_uint generation;
+    atomic_uint dismiss_generation;
     atomic_int percent;
     /* Index 0 is HOME, index 1 is POWER. */
     atomic_bool key_owned[2];
@@ -265,6 +268,14 @@ static void _charging_touch_event(lv_event_t *event)
 static void _charging_show(void *user_data)
 {
     const uint32_t generation = (uint32_t)(uintptr_t)user_data;
+    /* A newer show may already be queued for a later generation. Only clear
+     * the preference that belongs to this callback. */
+    if (generation == atomic_load_explicit(&s_charging.generation,
+                                           memory_order_acquire))
+    {
+        atomic_store_explicit(&s_charging.show_inflight, false,
+                              memory_order_release);
+    }
     if (!atomic_load_explicit(&s_charging.initialized, memory_order_acquire) ||
             generation != atomic_load_explicit(&s_charging.generation,
                     memory_order_acquire) ||
@@ -312,6 +323,20 @@ static void _charging_show(void *user_data)
     atomic_store_explicit(&s_charging.visible, true, memory_order_release);
     lv_obj_set_style_opa(s_charging.container, LV_OPA_TRANSP, 0);
     _charging_start_fade_in();
+    /* A falling edge can land after the pre-publish check and before the
+     * visible store. Validate again after publishing so a stale show cannot
+     * outlive its charging session. */
+    if (generation != atomic_load_explicit(&s_charging.generation,
+                                           memory_order_acquire) ||
+            !atomic_load_explicit(&s_charging.initialized,
+                                  memory_order_acquire) ||
+            !atomic_load_explicit(&s_charging.last_charging,
+                                  memory_order_acquire) ||
+            !atomic_load_explicit(&s_charging.session_shown,
+                                  memory_order_acquire))
+    {
+        _charging_hide();
+    }
 }
 
 static void _charging_dismiss_generation(void *user_data)
@@ -320,9 +345,24 @@ static void _charging_dismiss_generation(void *user_data)
     if (generation != atomic_load_explicit(&s_charging.generation,
                                            memory_order_acquire))
     {
+        /* This dismiss is obsolete. If it is still the registered one, clear
+         * the latch so a later not-charging snapshot can retry with the
+         * current generation. */
+        if (atomic_load_explicit(&s_charging.dismiss_generation,
+                                 memory_order_acquire) == generation)
+        {
+            atomic_store_explicit(&s_charging.dismiss_inflight, false,
+                                  memory_order_release);
+            atomic_store_explicit(&s_charging.dismiss_generation, 0U,
+                                  memory_order_release);
+        }
         return;
     }
     _charging_hide();
+    atomic_store_explicit(&s_charging.dismiss_inflight, false,
+                          memory_order_release);
+    atomic_store_explicit(&s_charging.dismiss_generation, 0U,
+                          memory_order_release);
 }
 
 static void _charging_refresh(void *user_data)
@@ -343,8 +383,16 @@ static esp_err_t _charging_post_show(uint32_t generation)
         _charging_show((void *)(uintptr_t)generation);
         return ESP_OK;
     }
-    return app_manager_ui_post(_charging_show,
-                               (void *)(uintptr_t)generation);
+    atomic_store_explicit(&s_charging.show_inflight, true,
+                          memory_order_release);
+    const esp_err_t result = app_manager_ui_post(_charging_show,
+        (void *)(uintptr_t)generation);
+    if (result != ESP_OK)
+    {
+        atomic_store_explicit(&s_charging.show_inflight, false,
+                              memory_order_release);
+    }
+    return result;
 }
 
 static esp_err_t _charging_post_dismiss(uint32_t generation)
@@ -395,7 +443,13 @@ esp_err_t app_manager_charging_init(void)
                           memory_order_release);
     atomic_store_explicit(&s_charging.resume_pending, false,
                           memory_order_release);
+    atomic_store_explicit(&s_charging.show_inflight, false,
+                          memory_order_release);
+    atomic_store_explicit(&s_charging.dismiss_inflight, false,
+                          memory_order_release);
     atomic_store_explicit(&s_charging.generation, 0U, memory_order_release);
+    atomic_store_explicit(&s_charging.dismiss_generation, 0U,
+                          memory_order_release);
     atomic_store_explicit(&s_charging.percent, -1, memory_order_release);
     for (size_t index = 0U;
             index < sizeof(s_charging.key_owned) /
@@ -424,6 +478,12 @@ esp_err_t app_manager_charging_deinit(void)
     atomic_store_explicit(&s_charging.initialized, false, memory_order_release);
     (void)atomic_fetch_add_explicit(&s_charging.generation, 1U,
                                     memory_order_acq_rel);
+    atomic_store_explicit(&s_charging.show_inflight, false,
+                          memory_order_release);
+    atomic_store_explicit(&s_charging.dismiss_inflight, false,
+                          memory_order_release);
+    atomic_store_explicit(&s_charging.dismiss_generation, 0U,
+                          memory_order_release);
     _charging_hide();
     for (size_t index = 0U;
             index < sizeof(s_charging.key_owned) /
@@ -451,13 +511,57 @@ void app_manager_charging_screen_suspend(void)
     {
         return;
     }
-    /* Cancel a queued show as well: the session latch stays set, so a wake
-     * does not replay the overlay. */
+    /* Cancel a queued show as well: the session latch stays set, so a normal
+     * wake does not replay the overlay. An aborted sleep explicitly restores
+     * it through app_manager_charging_screen_resume(). */
     atomic_store_explicit(&s_charging.resume_pending, false,
                           memory_order_release);
     (void)atomic_fetch_add_explicit(&s_charging.generation, 1U,
                                     memory_order_acq_rel);
+    atomic_store_explicit(&s_charging.show_inflight, false,
+                          memory_order_release);
+    atomic_store_explicit(&s_charging.dismiss_inflight, false,
+                          memory_order_release);
+    atomic_store_explicit(&s_charging.dismiss_generation, 0U,
+                          memory_order_release);
     _charging_hide();
+}
+
+void app_manager_charging_screen_resume(void)
+{
+    if (!app_manager_mailbox_is_worker() ||
+            !atomic_load_explicit(&s_charging.initialized, memory_order_acquire) ||
+            !atomic_load_explicit(&s_charging.last_charging,
+                                  memory_order_acquire) ||
+            !atomic_load_explicit(&s_charging.session_shown,
+                                  memory_order_acquire))
+    {
+        return;
+    }
+    const uint32_t generation = atomic_load_explicit(
+                                    &s_charging.generation,
+                                    memory_order_acquire);
+    _charging_show((void *)(uintptr_t)generation);
+}
+
+bool app_manager_charging_is_visible(void)
+{
+    return atomic_load_explicit(&s_charging.initialized, memory_order_acquire) &&
+           atomic_load_explicit(&s_charging.visible, memory_order_acquire);
+}
+
+bool app_manager_charging_should_restore(void)
+{
+    return atomic_load_explicit(&s_charging.initialized, memory_order_acquire) &&
+           atomic_load_explicit(&s_charging.last_charging,
+                                memory_order_acquire) &&
+           atomic_load_explicit(&s_charging.session_shown,
+                                memory_order_acquire) &&
+           !atomic_load_explicit(&s_charging.dismiss_inflight,
+                                 memory_order_acquire) &&
+           (atomic_load_explicit(&s_charging.visible, memory_order_acquire) ||
+            atomic_load_explicit(&s_charging.show_inflight,
+                                 memory_order_acquire));
 }
 
 bool app_manager_charging_handle_key(app_manager_key_t key,
@@ -577,21 +681,57 @@ esp_err_t app_manager_charging_update(const app_manager_charging_info_t *info)
         {
             atomic_store_explicit(&s_charging.session_shown, false,
                                   memory_order_release);
-            const uint32_t generation = atomic_fetch_add_explicit(
-                                            &s_charging.generation, 1U,
-                                            memory_order_acq_rel) + 1U;
-            if (atomic_load_explicit(&s_charging.visible,
-                                     memory_order_acquire))
-            {
-                const esp_err_t result = _charging_post_dismiss(generation);
-                if (result != ESP_OK)
-                {
-                    LOG_W("charging dismiss post failed");
-                }
-                return result;
-            }
         }
-        return ESP_OK;
+        const bool visible = atomic_load_explicit(&s_charging.visible,
+            memory_order_acquire);
+        const bool inflight = atomic_load_explicit(
+                                  &s_charging.dismiss_inflight,
+                                  memory_order_acquire);
+        if (!was_charging && !visible && !inflight)
+        {
+            return ESP_OK;
+        }
+        if (inflight && !was_charging)
+        {
+            /* The posted dismiss still owns this falling edge. Retry the
+             * same generation on each not-charging snapshot; a successful
+             * post keeps the latch until its UI callback consumes it. */
+            const uint32_t generation = atomic_load_explicit(
+                                            &s_charging.dismiss_generation,
+                                            memory_order_acquire);
+            if (generation == 0U)
+            {
+                return ESP_OK;
+            }
+            const esp_err_t retry_result =
+                _charging_post_dismiss(generation);
+            if (retry_result != ESP_OK)
+            {
+                LOG_W("charging dismiss retry failed");
+            }
+            return retry_result;
+        }
+        if (inflight)
+        {
+            /* A new falling edge supersedes the previous dismiss. */
+            atomic_store_explicit(&s_charging.dismiss_inflight, false,
+                                  memory_order_release);
+        }
+        const uint32_t generation = atomic_fetch_add_explicit(
+                                        &s_charging.generation, 1U,
+                                        memory_order_acq_rel) + 1U;
+        atomic_store_explicit(&s_charging.dismiss_generation, generation,
+                              memory_order_release);
+        atomic_store_explicit(&s_charging.dismiss_inflight, true,
+                              memory_order_release);
+        const esp_err_t result = _charging_post_dismiss(generation);
+        if (result != ESP_OK)
+        {
+            /* Keep the registered generation so the next charging snapshot
+             * can retry the dismiss without waiting for another edge. */
+            LOG_W("charging dismiss post failed");
+        }
+        return result;
     }
 
     if (atomic_load_explicit(&s_charging.resume_pending,
@@ -604,6 +744,10 @@ esp_err_t app_manager_charging_update(const app_manager_charging_info_t *info)
             atomic_store_explicit(&s_charging.resume_pending, false,
                                   memory_order_release);
             atomic_store_explicit(&s_charging.session_shown, true,
+                                  memory_order_release);
+            atomic_store_explicit(&s_charging.dismiss_inflight, false,
+                                  memory_order_release);
+            atomic_store_explicit(&s_charging.dismiss_generation, 0U,
                                   memory_order_release);
             const uint32_t generation = atomic_load_explicit(
                                             &s_charging.generation,
@@ -641,6 +785,10 @@ esp_err_t app_manager_charging_update(const app_manager_charging_info_t *info)
             return ESP_OK;
         }
         atomic_store_explicit(&s_charging.session_shown, true,
+                              memory_order_release);
+        atomic_store_explicit(&s_charging.dismiss_inflight, false,
+                              memory_order_release);
+        atomic_store_explicit(&s_charging.dismiss_generation, 0U,
                               memory_order_release);
         const uint32_t generation = atomic_fetch_add_explicit(
                                         &s_charging.generation, 1U,

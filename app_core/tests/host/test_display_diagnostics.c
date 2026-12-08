@@ -932,6 +932,37 @@ static void _test_presentation_wait_times_out_without_final_submit(void)
     assert(report.transition_start_count == 1U);
     assert(report.transition_complete_count == 0U);
     assert(report.transition_cancel_count == 0U);
+
+    /* Ending the benchmark abandons the unfinished transition; a subsequent
+     * wait must observe the clean state instead of the abandoned one. */
+    assert(app_manager_display_diagnostics_wait_for_presentation(1000U) ==
+           ESP_OK);
+    assert(app_manager_display_diagnostics_begin_benchmark(30U, 14720U) ==
+           ESP_OK);
+    app_manager_display_diagnostics_transition_started(
+        APP_MANAGER_TRANSITION_FADE);
+    app_manager_display_diagnostics_transition_completed();
+    app_manager_display_diagnostics_record_submit(&s_display, true, 7360U,
+            100U, ESP_OK);
+    assert(app_manager_display_diagnostics_wait_for_presentation(1000U) ==
+           ESP_OK);
+    assert(app_manager_display_diagnostics_end_benchmark(&report) == ESP_OK);
+    assert(app_manager_display_diagnostics_stop() == ESP_OK);
+}
+
+static void _test_presentation_wait_rejects_worker_context(void)
+{
+    _reset();
+    assert(app_manager_display_diagnostics_start(&s_display) == ESP_OK);
+    assert(app_manager_display_diagnostics_begin_benchmark(30U, 14720U) ==
+           ESP_OK);
+    app_manager_display_diagnostics_transition_started(
+        APP_MANAGER_TRANSITION_FADE);
+    app_manager_display_diagnostics_transition_completed();
+    host_display_diagnostics_port_set_worker(true);
+    assert(app_manager_display_diagnostics_wait_for_presentation(1000U) ==
+           ESP_ERR_INVALID_STATE);
+    host_display_diagnostics_port_set_worker(false);
     assert(app_manager_display_diagnostics_stop() == ESP_OK);
 }
 
@@ -1506,6 +1537,7 @@ int main(void)
     _test_completion_waits_for_successful_final_submit();
     _test_presentation_wait_blocks_until_final_submit();
     _test_presentation_wait_times_out_without_final_submit();
+    _test_presentation_wait_rejects_worker_context();
     _test_missing_final_submit_cannot_pass();
     _test_spans_do_not_cross_benchmark_generation();
     _test_sampling_uses_absolute_benchmark_deadlines();

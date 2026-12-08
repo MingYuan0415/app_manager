@@ -119,6 +119,7 @@ typedef struct app_manager_back_gesture_state
 static app_manager_back_gesture_state_t s_gesture;
 static atomic_bool s_initialized;
 static atomic_bool s_accepting;
+static atomic_bool s_shutdown_complete;
 static atomic_bool s_policy_enabled;
 static atomic_uint s_api_users;
 
@@ -308,22 +309,34 @@ static bool _back_gesture_modal_sheet_at(const lv_point_t *point)
            _back_gesture_modal_sheet_in_layer(sys, point);
 }
 
+static bool _back_gesture_system_modal_at(const lv_point_t *point)
+{
+    if (s_gesture.display == NULL || point == NULL)
+    {
+        return false;
+    }
+    lv_obj_t *sys = lv_display_get_layer_sys(s_gesture.display);
+    return sys != NULL && _back_gesture_modal_sheet_in_layer(sys, point);
+}
+
 static bool _back_gesture_overlay_visible(
     app_manager_back_gesture_overlay_t *target)
 {
-    if (app_manager_control_center_is_visible())
-    {
-        if (target != NULL)
-        {
-            *target = APP_MANAGER_GESTURE_OVERLAY_CONTROL_CENTER;
-        }
-        return true;
-    }
+    /* The task switcher sits above the control center whenever both are
+     * visible; dismiss the topmost surface first. */
     if (app_manager_task_switcher_is_visible())
     {
         if (target != NULL)
         {
             *target = APP_MANAGER_GESTURE_OVERLAY_TASK_SWITCHER;
+        }
+        return true;
+    }
+    if (app_manager_control_center_is_visible())
+    {
+        if (target != NULL)
+        {
+            *target = APP_MANAGER_GESTURE_OVERLAY_CONTROL_CENTER;
         }
         return true;
     }
@@ -652,15 +665,29 @@ static bool _back_gesture_begin(const lv_point_t *point)
 
     app_manager_back_gesture_overlay_t overlay =
         APP_MANAGER_GESTURE_OVERLAY_NONE;
-    if (_back_gesture_overlay_visible(&overlay))
+    const bool overlay_visible = _back_gesture_overlay_visible(&overlay);
+    if (overlay_visible)
     {
-        /* System surfaces own the next release even when the page below has
-         * no back target (for example Home root with Control Center open). */
+        /* The system surface is above page-owned sheets; only a modal in the
+         * system layer (for example the charging barrier) may own this
+         * press. */
+        if (_back_gesture_system_modal_at(point))
+        {
+            return false;
+        }
     }
-    else if (!s_gesture.effective || _back_gesture_modal_sheet_at(point) ||
+    else if (_back_gesture_modal_sheet_at(point))
+    {
+        /* No system surface is visible, so a flagged page or top-layer sheet
+         * owns the press and must not trigger BACK. */
+        return false;
+    }
+
+    if (!overlay_visible &&
+            (!s_gesture.effective ||
              !app_manager_navigation_gesture_token_acquire(
                  &s_gesture.navigation_token) ||
-             !_back_gesture_target_allowed(&s_gesture.navigation_token))
+             !_back_gesture_target_allowed(&s_gesture.navigation_token)))
     {
         return false;
     }
@@ -680,6 +707,12 @@ static bool _back_gesture_begin(const lv_point_t *point)
     s_gesture.phase = APP_MANAGER_GESTURE_PENDING;
     lv_obj_set_hidden(s_gesture.arrow, true);
     _back_gesture_generate_indicator(s_gesture.side);
+    if (s_gesture.indicator != NULL)
+    {
+        /* The indicator must be visible over the system surface that owns
+         * the gesture, not only over the page screen below it. */
+        lv_obj_move_to_index(s_gesture.indicator, -1);
+    }
     _back_gesture_render(0);
     _back_gesture_hide_indicator();
     return true;
@@ -998,6 +1031,7 @@ esp_err_t app_manager_back_gesture_init(lv_display_t *display,
     s_gesture.phase = APP_MANAGER_GESTURE_IDLE;
     atomic_store_explicit(&s_api_users, 0U, memory_order_release);
     atomic_store_explicit(&s_policy_enabled, true, memory_order_release);
+    atomic_store_explicit(&s_shutdown_complete, false, memory_order_release);
     atomic_store_explicit(&s_initialized, true, memory_order_release);
     atomic_store_explicit(&s_accepting, true, memory_order_release);
     _back_gesture_refresh();
@@ -1024,12 +1058,14 @@ static esp_err_t _back_gesture_shutdown_on_ui(void *context)
         return ESP_ERR_INVALID_STATE;
     }
     _back_gesture_cancel_pointer(true);
+    atomic_store_explicit(&s_shutdown_complete, true, memory_order_release);
     return ESP_OK;
 }
 
 esp_err_t app_manager_back_gesture_shutdown_begin(void)
 {
-    if (!atomic_load_explicit(&s_initialized, memory_order_acquire))
+    if (!atomic_load_explicit(&s_initialized, memory_order_acquire) ||
+            atomic_load_explicit(&s_shutdown_complete, memory_order_acquire))
     {
         return ESP_OK;
     }

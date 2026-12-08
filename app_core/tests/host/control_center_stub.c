@@ -5,7 +5,20 @@
 
 unsigned host_control_center_show_count;
 unsigned host_control_center_navigation_begin_count;
+unsigned host_control_center_suspend_count;
+unsigned host_control_center_resume_count;
+bool host_control_center_visible;
+char host_surface_order[8];
+unsigned host_surface_order_count;
 esp_err_t host_control_center_show_result;
+
+void host_surface_record(char tag)
+{
+    if (host_surface_order_count < sizeof(host_surface_order))
+    {
+        host_surface_order[host_surface_order_count++] = tag;
+    }
+}
 
 esp_err_t app_manager_control_center_init(void *display, void *touch)
 {
@@ -28,11 +41,14 @@ esp_err_t app_manager_control_center_deinit(void)
 esp_err_t app_manager_control_center_show(void)
 {
     host_control_center_show_count++;
+    host_control_center_visible = true;
+    host_surface_record('C');
     return host_control_center_show_result;
 }
 
 esp_err_t app_manager_control_center_hide(void)
 {
+    host_control_center_visible = false;
     return ESP_OK;
 }
 
@@ -43,15 +59,18 @@ void app_manager_control_center_navigation_begin(void)
 
 bool app_manager_control_center_is_visible(void)
 {
-    return false;
+    return host_control_center_visible;
 }
 
 void app_manager_control_center_screen_suspend(void)
 {
+    host_control_center_suspend_count++;
+    host_control_center_visible = false;
 }
 
 void app_manager_control_center_screen_resume(void)
 {
+    host_control_center_resume_count++;
 }
 
 esp_err_t app_manager_control_center_set_enabled(bool enabled)

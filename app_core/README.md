@@ -70,6 +70,13 @@ diagnostics API.
 - Product capacity and behavior are determined by the `CONFIG_APP_MANAGER_*`
   symbols in `Kconfig`; the assembly is provided by `main` through
   `app_manager_config_t`.
+- With `CONFIG_ESP_LVGL_ADAPTER_ENABLE_FS` disabled, the generated resource
+  count is zero and no image binding may be supplied; the adapter initializes
+  without the mmap resource filesystem only when FreeType is also disabled.
+  FS disabled with FreeType enabled is rejected at build time because the font
+  table has no backing store.
+- A non-NULL `font_sizes` array must contain exactly `APP_THEME_FONT_MAX`
+  entries on every build, including builds without FreeType support.
 - `linker.lf` retains the single `.app_manager_apps` App descriptor section.
 
 ## Test Boundary

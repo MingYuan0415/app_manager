@@ -45,4 +45,13 @@
 /** @brief Stable identifier of the QQ Music application. */
 #define APP_MANAGER_ID_MUSIC "music"
 
+/* Shared system UI image semantic IDs. The App resource header aliases these
+ * values so a product-wide glyph renumbering has one owner. */
+#define APP_MANAGER_IMAGE_UI_VOLUME     0x5785U
+#define APP_MANAGER_IMAGE_UI_BLUETOOTH  0x5787U
+#define APP_MANAGER_IMAGE_UI_WIFI       0x5788U
+#define APP_MANAGER_IMAGE_UI_BRIGHTNESS 0x578AU
+#define APP_MANAGER_IMAGE_UI_POWER      0x578BU
+#define APP_MANAGER_IMAGE_UI_STANDBY    0x578CU
+
 #endif /* __APP_MANAGER_IDS_H__ */

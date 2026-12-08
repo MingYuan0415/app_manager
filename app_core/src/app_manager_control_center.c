@@ -24,17 +24,6 @@
 #include <stdint.h>
 #include <string.h>
 
-/* Shared glyph semantic IDs. App Manager consumes the product image IDs
- * numerically (like app icon_id) because it cannot include the apps headers;
- * layers/apps/common/include/app_image_ids.h stays the single source of truth,
- * so keep these values in sync with APP_IMAGE_UI_* there. */
-#define CC_IMAGE_WIFI        0x5788U
-#define CC_IMAGE_BLUETOOTH   0x5787U
-#define CC_IMAGE_BRIGHTNESS  0x578AU
-#define CC_IMAGE_VOLUME      0x5785U
-#define CC_IMAGE_POWER       0x578BU
-#define CC_IMAGE_STANDBY     0x578CU
-
 /* The band is invisible: its height *is* the grab affordance, and a press must
  * start inside it. 20 px was about half a fingertip, so pulls beginning on the
  * bezel missed the band and scrolled the page instead. Keep both top corners
@@ -1573,8 +1562,12 @@ static void _cc_build(void)
 {
     const int32_t panel_w = s_cc.width - 2 * CC_CONTENT_INSET;
     const int32_t inner_w = panel_w - 2 * CC_PANEL_PAD;
-    const bool has_wifi = s_cc.ops.get_wifi != NULL;
-    const bool has_bt = s_cc.ops.get_bluetooth != NULL;
+    /* Both halves of a radio bridge are required: a read-only tile would
+     * display a state that its click cannot change. */
+    const bool has_wifi = s_cc.ops.get_wifi != NULL &&
+                          s_cc.ops.set_wifi != NULL;
+    const bool has_bt = s_cc.ops.get_bluetooth != NULL &&
+                        s_cc.ops.set_bluetooth != NULL;
     const bool has_radios = has_wifi || has_bt;
     /* Both halves of the speaker bridge are required: a write-only row could
      * not show the level it applied, and a read-only row could not apply
@@ -1652,13 +1645,13 @@ static void _cc_build(void)
 
     /* Brightness and speaker share one capsule row; both start on the same
      * 0..100 % scale, and both read the same fixed-width HEAD value. */
-    (void)_cc_level_row(page, CC_IMAGE_BRIGHTNESS, LV_SYMBOL_IMAGE,
+    (void)_cc_level_row(page, APP_MANAGER_IMAGE_UI_BRIGHTNESS, LV_SYMBOL_IMAGE,
                         APP_THEME_COLOR_AMBER, APP_MANAGER_ID_SETTINGS_DISPLAY,
                         0, 100, 50, _cc_brightness_event,
                         &s_cc.brightness_slider, &s_cc.brightness_label);
     if (has_volume)
     {
-        (void)_cc_level_row(page, CC_IMAGE_VOLUME, LV_SYMBOL_VOLUME_MAX,
+        (void)_cc_level_row(page, APP_MANAGER_IMAGE_UI_VOLUME, LV_SYMBOL_VOLUME_MAX,
                             APP_THEME_COLOR_AZURE, APP_MANAGER_ID_SETTINGS_SOUND,
                             0, 100, 0, _cc_volume_event,
                             &s_cc.volume_slider, &s_cc.volume_label);
@@ -1686,7 +1679,7 @@ static void _cc_build(void)
         {
             s_cc.wifi_gesture.settings_page = APP_MANAGER_ID_SETTINGS_WIFI;
             (void)_cc_tile(tiles, &s_cc.wifi_button, &s_cc.wifi_icon,
-                           &s_cc.wifi_label, CC_IMAGE_WIFI, _cc_wifi_event,
+                           &s_cc.wifi_label, APP_MANAGER_IMAGE_UI_WIFI, _cc_wifi_event,
                            &s_cc.wifi_gesture, "Wi-Fi", LV_SYMBOL_WIFI);
         }
         if (has_bt)
@@ -1694,7 +1687,7 @@ static void _cc_build(void)
             s_cc.bt_gesture.settings_page =
                 APP_MANAGER_ID_SETTINGS_BLUETOOTH;
             (void)_cc_tile(tiles, &s_cc.bt_button, &s_cc.bt_icon,
-                           &s_cc.bt_label, CC_IMAGE_BLUETOOTH, _cc_bt_event,
+                           &s_cc.bt_label, APP_MANAGER_IMAGE_UI_BLUETOOTH, _cc_bt_event,
                            &s_cc.bt_gesture, "蓝牙", LV_SYMBOL_BLUETOOTH);
         }
     }
@@ -1718,7 +1711,10 @@ static void _cc_build(void)
     lv_obj_t *off = lv_button_create(actions);
     lv_obj_t *standby = has_standby ? lv_button_create(actions) : NULL;
     lv_obj_t *buttons[2] = { off, standby };
-    const uint32_t ids[2] = { CC_IMAGE_POWER, CC_IMAGE_STANDBY };
+    const uint32_t ids[2] =
+    {
+        APP_MANAGER_IMAGE_UI_POWER, APP_MANAGER_IMAGE_UI_STANDBY
+    };
     const char *titles[2] = { "熄屏", "待机" };
     const char *icon_fallbacks[2] = { LV_SYMBOL_POWER, LV_SYMBOL_PAUSE };
     lv_event_cb_t cbs[2] = { _cc_screen_off_event, _cc_standby_event };
@@ -1890,7 +1886,15 @@ static bool _cc_band_ready(void)
     return s_cc.initialized && s_cc.policy_enabled &&
            s_cc.state == CC_STATE_HIDDEN &&
            !app_manager_is_transitioning() &&
-           app_manager_lifecycle_screen_mutation_allowed() &&
+           app_manager_lifecycle_screen_mutation_allowed();
+}
+
+static bool _cc_band_accepting_input(void)
+{
+    /* The band stays clickable behind an opaque system surface so a stale
+     * hidden/clickable flag cannot outlive that surface. Input ownership is
+     * decided here, when the press actually arrives. */
+    return _cc_band_ready() &&
            !app_manager_task_switcher_is_visible();
 }
 
@@ -1911,6 +1915,11 @@ static void _cc_band_event(lv_event_t *event)
     lv_indev_t *indev = lv_event_get_indev(event);
     if (code == LV_EVENT_PRESSED)
     {
+        if (!_cc_band_accepting_input())
+        {
+            s_cc.band_armed = false;
+            return;
+        }
         lv_point_t point;
         lv_indev_get_point(indev, &point);
         s_cc.press_y = point.y;
@@ -1927,8 +1936,11 @@ static void _cc_band_event(lv_event_t *event)
         if (s_cc.band_armed)
         {
             s_cc.band_armed = false;
-            (void)app_manager_navigation_submit_system_op(
-                APP_MANAGER_NAV_SYSTEM_CONTROL_CENTER_SHOW, NULL, NULL);
+            if (_cc_band_accepting_input())
+            {
+                (void)app_manager_navigation_submit_system_op(
+                    APP_MANAGER_NAV_SYSTEM_CONTROL_CENTER_SHOW, NULL, NULL);
+            }
         }
     }
     else if (code == LV_EVENT_PRESS_LOST || code == LV_EVENT_INDEV_RESET)

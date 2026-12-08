@@ -28,6 +28,8 @@
 - `idf_component.yml`：`idf: ">=5.0"`、`espressif/esp_lvgl_adapter: "0.7.3"`。
 - CMake：`REQUIRES app_theme bsp lvgl__lvgl esp_common`；`PRIV_REQUIRES espressif__esp_lvgl_adapter esp_lcd esp_driver_gpio mt_log nvs_flash nv_storage esp_timer freertos heap esp_mmap_assets`。
 - 产品容量与行为由 `Kconfig` 中的 `CONFIG_APP_MANAGER_*` 符号决定；装配由 `main` 通过 `app_manager_config_t` 提供。
+- 关闭 `CONFIG_ESP_LVGL_ADAPTER_ENABLE_FS` 时，生成的资源计数为 0，且不得提供图像绑定；只有在 FreeType 同时关闭时，适配器才能在没有 mmap 资源文件系统的情况下初始化。FS 关闭而 FreeType 开启时，字体表没有后端存储，构建阶段会拒绝该配置。
+- 非 NULL 的 `font_sizes` 数组在包括无 FreeType 支持的所有构建中都必须恰好包含 `APP_THEME_FONT_MAX` 项。
 - `linker.lf` 保留唯一的 `.app_manager_apps` App descriptor 段。
 
 ## 测试边界

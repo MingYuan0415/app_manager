@@ -127,7 +127,8 @@ static bool _lifecycle_topology_query_allowed(void);
 static void _lifecycle_publish_active_home(void)
 {
     const app_manager_app_node_t *active = s_model.active_app;
-    const bool is_home = active != NULL && active->descriptor != NULL &&
+    const bool is_home = active != NULL && active->active &&
+                         active->descriptor != NULL &&
                          active->descriptor->id != NULL &&
                          strcmp(active->descriptor->id, APP_MANAGER_ID_HOME) == 0;
     bool root = false;
@@ -176,7 +177,8 @@ static bool _lifecycle_transition_value_valid(
     return transition != NULL && transition->reserved == 0U &&
            transition->effect >= APP_MANAGER_TRANSITION_DEFAULT &&
            transition->effect < APP_MANAGER_TRANSITION_END &&
-           transition->duration_ms <= APP_MANAGER_TRANSITION_MAX_DURATION_MS;
+           (transition->effect == APP_MANAGER_TRANSITION_NONE ||
+            transition->duration_ms <= APP_MANAGER_TRANSITION_MAX_DURATION_MS);
 }
 
 static app_manager_transition_t _lifecycle_resolve_config_transition(
@@ -785,7 +787,7 @@ static esp_err_t _lifecycle_destroy_background_app(app_manager_app_node_t *app)
     {
         result = _lifecycle_free_app(app);
     }
-    else
+    if (result != ESP_OK && app->in_use)
     {
         /* The instance still owns its resources; mark it so recent-tasks and
          * the retry loop keep it visible and force cleanup before reuse. */
@@ -802,6 +804,15 @@ static esp_err_t _lifecycle_retry_pending_cleanup(const char *excluded_app_id)
         app_manager_page_node_t *page = &s_model.pages[index];
         if (page->in_use && page->unmount_pending)
         {
+            app_manager_app_node_t *owner = page->app;
+            if (page->active)
+            {
+                result = _lifecycle_pause_page(page);
+                if (result != ESP_OK)
+                {
+                    return result;
+                }
+            }
             result = page->mounted ?
                      _lifecycle_unmount_page(page, true) :
                      _lifecycle_delete_unmounted_screen(page);
@@ -810,11 +821,18 @@ static esp_err_t _lifecycle_retry_pending_cleanup(const char *excluded_app_id)
                 return result;
             }
             page->unmount_pending = false;
+            if (owner != NULL && owner == s_model.active_app &&
+                    owner->current_page == page)
+            {
+                owner->active = false;
+                _lifecycle_publish_active_home();
+            }
         }
         if (!page->in_use || !page->cleanup_pending)
         {
             continue;
         }
+        app_manager_app_node_t *page_app = page->app;
         result = _lifecycle_stop_page(page);
         if (result == ESP_OK)
         {
@@ -823,6 +841,12 @@ static esp_err_t _lifecycle_retry_pending_cleanup(const char *excluded_app_id)
         if (result != ESP_OK)
         {
             return result;
+        }
+        if (page_app != NULL && page_app->in_use && !page_app->active &&
+                page_app->current_page == NULL &&
+                !page_app->cleanup_pending)
+        {
+            page_app->cleanup_pending = true;
         }
     }
     for (size_t index = 0; index < APP_MANAGER_MAX_RESIDENT_APPS; index++)
@@ -1028,16 +1052,56 @@ fail_app:
     return result;
 }
 
+static bool _lifecycle_arguments_equal(const app_manager_typed_blob_t *left,
+                                       const app_manager_typed_blob_t *right)
+{
+    if (left == NULL || right == NULL ||
+            left->version != right->version ||
+            left->type != right->type ||
+            left->size != right->size ||
+            left->reserved != right->reserved)
+    {
+        return false;
+    }
+    return left->size == 0U ||
+           memcmp(left->payload, right->payload, left->size) == 0;
+}
+
 static void _lifecycle_update_intent(app_manager_app_node_t *app,
                                      app_manager_page_node_t *page,
                                      const app_manager_nav_request_t *request)
 {
     if (page != NULL)
     {
-        page->scroll_count = 0U;
+        const bool intent_changed =
+            request->has_arguments != page->has_arguments ||
+            (request->has_arguments &&
+             !_lifecycle_arguments_equal(&request->arguments,
+                                         &page->arguments));
+        if (intent_changed)
+        {
+            page->scroll_count = 0U;
+        }
     }
     _lifecycle_copy_arguments(app, page, request);
     (void)_lifecycle_call_handler(page, APP_MANAGER_MSG_ONNEWINTENT);
+}
+
+static void _lifecycle_mark_cleanup_failure(app_manager_page_node_t *page)
+{
+    if (page == NULL || !page->in_use)
+    {
+        return;
+    }
+    page->cleanup_pending = true;
+    app_manager_app_node_t *app = page->app;
+    if (app != NULL && app->in_use && app != s_model.active_app &&
+            app->current_page == page && page->previous == NULL)
+    {
+        /* Removing the only page of a background app must also retire the
+         * empty app instance after the page cleanup retry succeeds. */
+        app->cleanup_pending = true;
+    }
 }
 
 static esp_err_t _lifecycle_trim_between(app_manager_app_node_t *app,
@@ -1052,11 +1116,13 @@ static esp_err_t _lifecycle_trim_between(app_manager_app_node_t *app,
         result = _lifecycle_stop_page(page);
         if (result != ESP_OK)
         {
+            _lifecycle_mark_cleanup_failure(page);
             return result;
         }
         result = _lifecycle_free_page(page);
         if (result != ESP_OK)
         {
+            _lifecycle_mark_cleanup_failure(page);
             return result;
         }
         page = previous;
@@ -1078,11 +1144,13 @@ static esp_err_t _lifecycle_trim_to_background_target(
         result = _lifecycle_stop_page(page);
         if (result != ESP_OK)
         {
+            _lifecycle_mark_cleanup_failure(page);
             return result;
         }
         result = _lifecycle_free_page(page);
         if (result != ESP_OK)
         {
+            _lifecycle_mark_cleanup_failure(page);
             return result;
         }
     }
@@ -1385,26 +1453,41 @@ static void _lifecycle_rollback_to_source(void)
     }
 }
 
-static esp_err_t _lifecycle_retry_target_recovery(void)
+static esp_err_t _lifecycle_recover_page(app_manager_app_node_t *app,
+        app_manager_page_node_t *page)
 {
     esp_err_t result = ESP_OK;
-    if (!atomic_load_explicit(&s_target_recovery_pending,
-                              memory_order_acquire))
-    {
-        return ESP_OK;
-    }
-
-    app_manager_app_node_t *app = s_model.active_app;
-    app_manager_page_node_t *page = app != NULL ? app->current_page : NULL;
     if (app == NULL || page == NULL || !app->in_use || !page->in_use ||
             app->descriptor == NULL || page->route == NULL)
     {
         return ESP_ERR_INVALID_STATE;
     }
+    if (page->unmount_pending)
+    {
+        if (page->active)
+        {
+            result = _lifecycle_pause_page(page);
+        }
+        if (result == ESP_OK)
+        {
+            result = page->mounted ?
+                     _lifecycle_unmount_page(page, true) :
+                     _lifecycle_delete_unmounted_screen(page);
+        }
+        if (result != ESP_OK)
+        {
+            return result;
+        }
+        page->unmount_pending = false;
+    }
     result = _lifecycle_start_page(page);
     if (result == ESP_OK)
     {
         result = _lifecycle_mount_page(page);
+    }
+    if (result == ESP_OK)
+    {
+        result = app_manager_presentation_load_immediate(page->screen);
     }
     if (result == ESP_OK && !page->active)
     {
@@ -1413,8 +1496,55 @@ static esp_err_t _lifecycle_retry_target_recovery(void)
     if (result == ESP_OK)
     {
         app->active = true;
-        result = app_manager_presentation_load_immediate(page->screen);
+        _lifecycle_publish_active_home();
+        return ESP_OK;
     }
+
+    /* Keep the neutral screen visible and tear down the page screen so the
+     * next recovery attempt starts from a fresh LVGL root. */
+    (void)app_manager_presentation_load_immediate(
+        app_manager_presentation_neutral_screen());
+    if (page->active)
+    {
+        const esp_err_t pause_result = _lifecycle_pause_page(page);
+        if (pause_result != ESP_OK)
+        {
+            /* The page is still active and mounted. Do not publish an
+             * unmount request that violates the active-page invariant; screen
+             * pause or the next recovery attempt can retry the pause. */
+            return result;
+        }
+    }
+    app->active = false;
+    _lifecycle_publish_active_home();
+    if (page->mounted)
+    {
+        if (_lifecycle_unmount_page(page, true) != ESP_OK)
+        {
+            page->unmount_pending = true;
+        }
+    }
+    else if (page->screen != NULL)
+    {
+        if (_lifecycle_delete_unmounted_screen(page) != ESP_OK)
+        {
+            page->unmount_pending = true;
+        }
+    }
+    return result;
+}
+
+static esp_err_t _lifecycle_retry_target_recovery(void)
+{
+    if (!atomic_load_explicit(&s_target_recovery_pending,
+                              memory_order_acquire))
+    {
+        return ESP_OK;
+    }
+
+    app_manager_app_node_t *app = s_model.active_app;
+    app_manager_page_node_t *page = app != NULL ? app->current_page : NULL;
+    esp_err_t result = _lifecycle_recover_page(app, page);
     if (result == ESP_OK)
     {
         atomic_store_explicit(&s_target_recovery_pending, false,
@@ -1425,45 +1555,21 @@ static esp_err_t _lifecycle_retry_target_recovery(void)
 
 static esp_err_t _lifecycle_retry_source_recovery(void)
 {
-    esp_err_t result = ESP_OK;
     if (!atomic_load_explicit(&s_recovery_pending, memory_order_acquire))
     {
         return ESP_OK;
     }
-    if (s_recovery_app == NULL || s_recovery_page == NULL ||
-            !s_recovery_app->in_use || !s_recovery_page->in_use)
+    if (s_recovery_app == NULL || s_recovery_page == NULL)
     {
         return ESP_ERR_INVALID_STATE;
     }
-    result = _lifecycle_start_page(s_recovery_page);
+    esp_err_t result = _lifecycle_recover_page(s_recovery_app,
+        s_recovery_page);
     if (result == ESP_OK)
     {
-        result = _lifecycle_mount_page(s_recovery_page);
-    }
-    if (result == ESP_OK)
-    {
-        result = app_manager_presentation_load_immediate(
-                     s_recovery_page->screen);
-    }
-    if (result == ESP_OK)
-    {
-        result = _lifecycle_resume_page(s_recovery_page);
-    }
-    if (result == ESP_OK)
-    {
-        s_recovery_app->active = true;
         s_recovery_pending = false;
         s_recovery_app = NULL;
         s_recovery_page = NULL;
-    }
-    else
-    {
-        (void)app_manager_presentation_load_immediate(
-            app_manager_presentation_neutral_screen());
-        if (s_recovery_page->mounted)
-        {
-            (void)_lifecycle_unmount_page(s_recovery_page, true);
-        }
     }
     return result;
 }
@@ -1650,10 +1756,8 @@ static esp_err_t _lifecycle_begin_transition(
     return result;
 }
 
-static esp_err_t _lifecycle_prepare_target(app_manager_page_node_t *target,
-        app_manager_page_node_t *source)
+static esp_err_t _lifecycle_prepare_target(app_manager_page_node_t *target)
 {
-    (void)source;
     esp_err_t result = _lifecycle_start_page(target);
     if (result == ESP_OK)
     {
@@ -1699,7 +1803,7 @@ static esp_err_t _lifecycle_run_app(
         completion(ESP_OK, context);
         return ESP_OK;
     }
-    result = _lifecycle_prepare_target(target_page, source_page);
+    result = _lifecycle_prepare_target(target_page);
     if (result != ESP_OK)
     {
         lifecycle_transition_state_t cleanup =
@@ -1797,7 +1901,7 @@ static esp_err_t _lifecycle_open_page(
         }
     }
 
-    result = _lifecycle_prepare_target(target_page, source_page);
+    result = _lifecycle_prepare_target(target_page);
     if (result != ESP_OK)
     {
         s_transition = (lifecycle_transition_state_t)
@@ -1840,7 +1944,7 @@ static esp_err_t _lifecycle_back_page(
     {
         return result;
     }
-    result = _lifecycle_prepare_target(target_page, source);
+    result = _lifecycle_prepare_target(target_page);
     if (result != ESP_OK)
     {
         if (target_page->mounted)
@@ -2042,11 +2146,13 @@ static esp_err_t _lifecycle_remove_page(
     esp_err_t result = _lifecycle_stop_page(page);
     if (result != ESP_OK)
     {
+        _lifecycle_mark_cleanup_failure(page);
         return result;
     }
     result = _lifecycle_free_page(page);
     if (result != ESP_OK)
     {
+        _lifecycle_mark_cleanup_failure(page);
         return result;
     }
     if (app->current_page == NULL)
@@ -2609,6 +2715,7 @@ esp_err_t app_manager_lifecycle_screen_resume(void)
         if (result == ESP_OK)
         {
             app->active = true;
+            _lifecycle_publish_active_home();
             atomic_store_explicit(&s_target_recovery_pending, false,
                                   memory_order_release);
             if (atomic_load(&s_recovery_pending) && s_recovery_app == app &&
@@ -2936,5 +3043,21 @@ void app_manager_lifecycle_host_set_observer(
     app_manager_lifecycle_observer_t observer)
 {
     atomic_store(&s_host_observer, observer);
+}
+
+void app_manager_lifecycle_host_set_target_recovery_pending(bool pending)
+{
+    atomic_store_explicit(&s_target_recovery_pending, pending,
+                          memory_order_release);
+}
+
+bool app_manager_lifecycle_host_model_invariants(void)
+{
+    return app_manager_nav_model_invariants(&s_model);
+}
+
+bool app_manager_lifecycle_host_active_app_active(void)
+{
+    return s_model.active_app != NULL && s_model.active_app->active;
 }
 #endif

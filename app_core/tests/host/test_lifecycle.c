@@ -97,6 +97,10 @@ static page_state_t s_a_two = {.name = "a/two", .app_id = "a"};
 static page_state_t s_b_root = {.name = "b/root", .app_id = "b"};
 static page_state_t s_c_root = {.name = "c/root", .app_id = "c"};
 static page_state_t s_e_root = {.name = "e/root", .app_id = "e"};
+static page_state_t s_home_root =
+{
+    .name = "home/root", .app_id = APP_MANAGER_ID_HOME
+};
 static page_state_t *const s_page_states[] =
 {
     &s_a_root,
@@ -104,6 +108,7 @@ static page_state_t *const s_page_states[] =
     &s_a_two,
     &s_b_root,
     &s_c_root,
+    &s_home_root,
 };
 static trace_event_t s_trace[TEST_TRACE_CAPACITY];
 static size_t s_trace_count;
@@ -530,6 +535,15 @@ static const app_manager_page_route_t s_e_routes[] =
     },
 };
 
+static const app_manager_page_route_t s_home_routes[] =
+{
+    {
+        .page_id = "root",
+        .definition = &s_shared_page_definition,
+        .user_data = &s_home_root,
+    },
+};
+
 static const app_manager_app_desc_t s_apps[] =
 {
     {
@@ -569,6 +583,13 @@ static const app_manager_app_desc_t s_apps[] =
         .root_page_id = "root",
         .page_routes = s_e_routes,
         .page_route_count = sizeof(s_e_routes) / sizeof(s_e_routes[0]),
+    },
+    {
+        .name = "Home",
+        .id = APP_MANAGER_ID_HOME,
+        .root_page_id = "root",
+        .page_routes = s_home_routes,
+        .page_route_count = sizeof(s_home_routes) / sizeof(s_home_routes[0]),
     },
 };
 
@@ -972,6 +993,14 @@ static void _test_configuration_validation(void)
     assert(app_manager_lifecycle_configure(
                2U, APP_MANAGER_RESIDENT_REJECT,
                &invalid, NULL, NULL, NULL) == ESP_ERR_INVALID_ARG);
+    app_manager_transition_t none =
+    {
+        .effect = APP_MANAGER_TRANSITION_NONE,
+        .duration_ms = APP_MANAGER_TRANSITION_MAX_DURATION_MS + 1U,
+    };
+    assert(app_manager_lifecycle_configure(
+               4U, APP_MANAGER_RESIDENT_REJECT,
+               &none, NULL, NULL, NULL) == ESP_OK);
     assert(app_manager_lifecycle_configure(
                4U, APP_MANAGER_RESIDENT_EVICT_OLDEST_BACKGROUND,
                NULL, NULL, NULL, NULL) == ESP_OK);
@@ -1159,6 +1188,195 @@ static void _test_scroll_snapshot_cleared_on_new_intent(void)
     call.request.arguments = _arguments(9U, UINT32_C(0x55AA1234));
     assert(_navigate(&call) == ESP_OK);
     assert(s_a_root.scroll_owners[0].scroll_y == 0);
+}
+
+static void _test_scroll_preserved_on_argumentless_reentry(void)
+{
+    assert(app_page_is_actived("a", "root"));
+    /* Clear the arguments left by the previous intent so this is a genuine
+     * argument-less repeat of the same page content. */
+    nav_call_t call = _request(APP_MANAGER_NAV_OP_RUN, "a", NULL);
+    assert(_navigate(&call) == ESP_OK);
+    s_a_root.scroll_owners[0].scroll_y = 83;
+
+    call = _request(APP_MANAGER_NAV_OP_RUN, "b", NULL);
+    assert(_navigate(&call) == ESP_OK);
+    assert(app_page_is_actived("b", "root"));
+
+    call = _request(APP_MANAGER_NAV_OP_RUN, "a", NULL);
+    assert(_navigate(&call) == ESP_OK);
+    assert(app_page_is_actived("a", "root"));
+    assert(s_a_root.scroll_owners[0].scroll_y == 83);
+
+    /* Leave the suite with no background task invented by this test. */
+    call = _request(APP_MANAGER_NAV_OP_CLEANUP_BACKGROUND, NULL, NULL);
+    _trace_reset();
+    assert(_navigate(&call) == ESP_OK);
+    _trace_reset();
+}
+
+static void _test_none_transition_accepts_ignored_duration(void)
+{
+    assert(app_page_is_actived("a", "root"));
+    nav_call_t call = _request(APP_MANAGER_NAV_OP_OPEN_PAGE, "a", "one");
+    call.request.transition.effect = APP_MANAGER_TRANSITION_NONE;
+    call.request.transition.duration_ms =
+        APP_MANAGER_TRANSITION_MAX_DURATION_MS + 1U;
+    /* Do not route this through _navigate(), which overwrites the transition
+     * to NONE/0 and would hide a broken NONE duration validation. */
+    esp_err_t admission = app_manager_ui_call(_nav_on_ui, &call,
+        TEST_TIMEOUT_MS);
+    assert(admission == ESP_OK);
+    assert(call.admission_result == ESP_OK);
+    assert(call.completions == 1U);
+    assert(call.completion_result == ESP_OK);
+    assert(s_presentation.last_effect == APP_MANAGER_TRANSITION_NONE);
+    assert(s_presentation.last_duration_ms == 0U);
+    call = _request(APP_MANAGER_NAV_OP_BACK, NULL, NULL);
+    assert(_navigate(&call) == ESP_OK);
+    assert(app_page_is_actived("a", "root"));
+}
+
+static void _test_remove_page_stop_failure_is_retried(void)
+{
+    assert(app_page_is_actived("a", "root"));
+    nav_call_t call = _request(APP_MANAGER_NAV_OP_OPEN_PAGE, "a", "one");
+    assert(_navigate(&call) == ESP_OK);
+    call = _request(APP_MANAGER_NAV_OP_OPEN_PAGE, "a", "two");
+    assert(_navigate(&call) == ESP_OK);
+
+    s_a_one.stop_failures = 1U;
+    call = _request(APP_MANAGER_NAV_OP_REMOVE_PAGE, NULL, "one");
+    assert(_navigate(&call) == ESP_FAIL);
+    const unsigned stop_count =
+        s_a_one.messages[APP_MANAGER_MSG_ONSTOP];
+
+    /* Route through another App so the next navigation cannot trim away the
+     * failed page as a side effect; the cleanup retry must be what stops it. */
+    call = _request(APP_MANAGER_NAV_OP_RUN, "b", NULL);
+    assert(_navigate(&call) == ESP_OK);
+    assert(s_a_one.messages[APP_MANAGER_MSG_ONSTOP] == stop_count + 1U);
+    app_manager_page_stack_t stack;
+    assert(app_manager_get_page_stack("a", &stack) == ESP_OK);
+    for (size_t index = 0U; index < stack.page_count; ++index)
+    {
+        assert(strcmp(stack.page_ids[index], "one") != 0);
+    }
+    call = _request(APP_MANAGER_NAV_OP_OPEN_PAGE, "a", "root");
+    assert(_navigate(&call) == ESP_OK);
+    assert(app_page_is_actived("a", "root"));
+    call = _request(APP_MANAGER_NAV_OP_CLEANUP_BACKGROUND, NULL, NULL);
+    assert(_navigate(&call) == ESP_OK);
+    _trace_reset();
+}
+
+static void _test_target_recovery_pause_failure_does_not_wedge(void)
+{
+    assert(app_page_is_actived("a", "root"));
+    nav_call_t call = _request(APP_MANAGER_NAV_OP_OPEN_PAGE, "a", "one");
+    assert(_navigate(&call) == ESP_OK);
+    assert(app_page_is_actived("a", "one"));
+
+    app_manager_lifecycle_host_set_target_recovery_pending(true);
+    s_a_one.pause_failures = 1U;
+    s_presentation.load_failures = 1U;
+    call = _request(APP_MANAGER_NAV_OP_CLEANUP_BACKGROUND, NULL, NULL);
+    assert(_navigate(&call) == ESP_FAIL);
+    app_manager_lifecycle_host_set_target_recovery_pending(false);
+    assert(app_manager_lifecycle_host_model_invariants());
+    assert(app_page_is_actived("a", "one"));
+
+    /* The failed recovery must not publish an unmount request for the active
+     * page; screen pause still completes and can resume it afterwards. */
+    assert(app_manager_ui_call(_screen_pause_on_ui, NULL, TEST_TIMEOUT_MS) ==
+           ESP_OK);
+    assert(!app_manager_is_actived("a"));
+    assert(_live_screen_count() == 0U);
+    assert(app_manager_ui_call(_screen_resume_on_ui, NULL, TEST_TIMEOUT_MS) ==
+           ESP_OK);
+    assert(app_page_is_actived("a", "one"));
+
+    call = _request(APP_MANAGER_NAV_OP_BACK, NULL, NULL);
+    assert(_navigate(&call) == ESP_OK);
+    assert(app_page_is_actived("a", "root"));
+    _trace_reset();
+}
+
+static void _test_target_recovery_failure_clears_active(void)
+{
+    assert(app_page_is_actived("a", "root"));
+    nav_call_t call = _request(APP_MANAGER_NAV_OP_OPEN_PAGE, "a", "one");
+    assert(_navigate(&call) == ESP_OK);
+    assert(app_page_is_actived("a", "one"));
+
+    app_manager_lifecycle_host_set_target_recovery_pending(true);
+    s_presentation.load_failures = 1U;
+    call = _request(APP_MANAGER_NAV_OP_CLEANUP_BACKGROUND, NULL, NULL);
+    assert(_navigate(&call) == ESP_FAIL);
+    app_manager_lifecycle_host_set_target_recovery_pending(false);
+    assert(app_manager_lifecycle_host_model_invariants());
+    assert(!app_manager_lifecycle_host_active_app_active());
+    assert(!app_page_is_actived("a", "one"));
+    bool valid = false;
+    assert(!app_manager_lifecycle_active_is_home_snapshot(&valid));
+    assert(valid);
+
+    assert(app_manager_ui_call(_screen_pause_on_ui, NULL, TEST_TIMEOUT_MS) ==
+           ESP_OK);
+    assert(!app_manager_is_actived("a"));
+    assert(_live_screen_count() == 0U);
+    assert(app_manager_ui_call(_screen_resume_on_ui, NULL, TEST_TIMEOUT_MS) ==
+           ESP_OK);
+    assert(app_page_is_actived("a", "one"));
+
+    call = _request(APP_MANAGER_NAV_OP_BACK, NULL, NULL);
+    assert(_navigate(&call) == ESP_OK);
+    assert(app_page_is_actived("a", "root"));
+    _trace_reset();
+}
+
+static void _test_home_snapshot_survives_screen_resume(void)
+{
+    nav_call_t call = _request(APP_MANAGER_NAV_OP_RUN, APP_MANAGER_ID_HOME,
+                               NULL);
+    assert(_navigate(&call) == ESP_OK);
+    assert(app_page_is_actived(APP_MANAGER_ID_HOME, "root"));
+    bool valid = false;
+    assert(app_manager_lifecycle_active_is_home_snapshot(&valid));
+    assert(valid);
+    assert(app_manager_lifecycle_active_home_root_snapshot(&valid));
+    assert(valid);
+
+    /* Fail target recovery so the app is deactivated and the published home
+     * snapshot becomes false/valid. */
+    app_manager_lifecycle_host_set_target_recovery_pending(true);
+    s_presentation.load_failures = 1U;
+    call = _request(APP_MANAGER_NAV_OP_CLEANUP_BACKGROUND, NULL, NULL);
+    assert(_navigate(&call) == ESP_FAIL);
+    app_manager_lifecycle_host_set_target_recovery_pending(false);
+    assert(!app_manager_lifecycle_host_active_app_active());
+    assert(!app_page_is_actived(APP_MANAGER_ID_HOME, "root"));
+    assert(!app_manager_lifecycle_active_is_home_snapshot(&valid));
+    assert(valid);
+
+    /* Screen resume re-activates the app and must republish the home
+     * snapshot; otherwise PM later routes HOME to the root instead of MENU. */
+    assert(app_manager_ui_call(_screen_pause_on_ui, NULL, TEST_TIMEOUT_MS) ==
+           ESP_OK);
+    assert(app_manager_ui_call(_screen_resume_on_ui, NULL, TEST_TIMEOUT_MS) ==
+           ESP_OK);
+    assert(app_page_is_actived(APP_MANAGER_ID_HOME, "root"));
+    valid = false;
+    assert(app_manager_lifecycle_active_is_home_snapshot(&valid));
+    assert(valid);
+    assert(app_manager_lifecycle_active_home_root_snapshot(&valid));
+    assert(valid);
+
+    call = _request(APP_MANAGER_NAV_OP_RUN, "a", NULL);
+    assert(_navigate(&call) == ESP_OK);
+    call = _request(APP_MANAGER_NAV_OP_CLEANUP_BACKGROUND, NULL, NULL);
+    assert(_navigate(&call) == ESP_OK);
+    _trace_reset();
 }
 
 static void _test_pause_and_stop_rollback(void)
@@ -2166,8 +2384,14 @@ int main(void)
     _test_scroll_restore_multiple_and_capped();
     _test_scroll_restore_skips_invalid_path();
     _test_scroll_snapshot_cleared_on_new_intent();
+    _test_scroll_preserved_on_argumentless_reentry();
+    _test_none_transition_accepts_ignored_duration();
+    _test_remove_page_stop_failure_is_retried();
     _test_presentation_start_failure_rollback();
     _test_forward_unmount_and_target_pause_failure();
+    _test_target_recovery_pause_failure_does_not_wedge();
+    _test_target_recovery_failure_clears_active();
+    _test_home_snapshot_survives_screen_resume();
     _test_pause_and_stop_rollback();
     _test_back_app_abort_drops_stopped_children();
     _test_back_app_finalize_stop_failure_drops_stopped_children();

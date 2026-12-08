@@ -1,5 +1,6 @@
 #include "host_display_diagnostics_port.h"
 
+#include "app_manager_mailbox.h"
 #include "freertos/idf_additions.h"
 
 #include <pthread.h>
@@ -26,6 +27,7 @@ static atomic_uint s_stack_depth;
 static atomic_uint s_stack_caps;
 static atomic_uint s_priority;
 static atomic_int s_core_id;
+static atomic_bool s_worker;
 static void (*s_delete_hook)(void);
 static void (*s_timeout_hook)(TickType_t timeout_ticks);
 
@@ -61,6 +63,7 @@ void host_display_diagnostics_port_reset(void)
     atomic_store(&s_stack_caps, 0U);
     atomic_store(&s_priority, 0U);
     atomic_store(&s_core_id, tskNO_AFFINITY);
+    atomic_store(&s_worker, false);
     s_delete_hook = NULL;
     s_timeout_hook = NULL;
 }
@@ -109,6 +112,11 @@ void host_display_diagnostics_port_set_timeout_hook(
     void (*hook)(TickType_t timeout_ticks))
 {
     s_timeout_hook = hook;
+}
+
+void host_display_diagnostics_port_set_worker(bool worker)
+{
+    atomic_store(&s_worker, worker);
 }
 
 BaseType_t xTaskCreatePinnedToCoreWithCaps(
@@ -260,4 +268,9 @@ void vTaskDeleteWithCaps(TaskHandle_t handle)
         s_delete_hook();
     }
     atomic_fetch_add(&s_delete_count, 1U);
+}
+
+bool app_manager_mailbox_is_worker(void)
+{
+    return atomic_load(&s_worker);
 }

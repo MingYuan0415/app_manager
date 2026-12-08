@@ -19,5 +19,6 @@ BaseType_t host_display_diagnostics_port_core_id(void);
 void host_display_diagnostics_port_set_delete_hook(void (*hook)(void));
 void host_display_diagnostics_port_set_timeout_hook(
     void (*hook)(TickType_t timeout_ticks));
+void host_display_diagnostics_port_set_worker(bool worker);
 
 #endif /* __HOST_DISPLAY_DIAGNOSTICS_PORT_H__ */

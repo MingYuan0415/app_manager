@@ -21,6 +21,26 @@ esp_err_t app_manager_navigation_init(void);
 esp_err_t app_manager_navigation_deinit(void);
 
 /**
+ * @brief Close admission and drain admitted commands before screen pause.
+ *
+ * The gate stays closed until suspend_end() is called. Commands admitted
+ * before the gate complete before this function returns; no command can be
+ * admitted after it succeeds. A command that does not drain within the
+ * bounded timeout aborts the gate and reopens admission.
+ *
+ * @return ESP_OK when no command remains; ESP_ERR_TIMEOUT when admission was
+ *         reopened because a command did not complete; ESP_ERR_INVALID_STATE
+ *         when called from the UI worker or while navigation is shutting down.
+ */
+esp_err_t app_manager_navigation_suspend_begin(void);
+
+/**
+ * @brief Reopen navigation admission after an aborted or completed sleep.
+ * @return ESP_OK, including when navigation is already deinitialized.
+ */
+esp_err_t app_manager_navigation_suspend_end(void);
+
+/**
  * @brief Complete all visual work before screen pause or lifecycle teardown.
  * @note Call only from the UI worker.
  */
@@ -102,6 +122,11 @@ esp_err_t app_manager_navigation_submit_system_op(
 esp_err_t app_manager_navigation_submit_switcher_exit(
     const app_manager_nav_request_t *request,
     app_manager_nav_completion_cb_t completion, void *context);
+
+#ifdef HOST_TEST
+/** @brief Test-only observation of the closed navigation gate. */
+bool app_manager_navigation_host_gate_closed(void);
+#endif
 
 #ifdef __cplusplus
 }

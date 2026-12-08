@@ -181,6 +181,20 @@ static esp_lv_adapter_draw_bitmap_callbacks_t s_draw_callbacks;
 static esp_lcd_panel_handle_t s_registered_panel;
 static esp_lv_adapter_tear_avoid_mode_t s_registered_tear_mode;
 static bool s_touch_enabled;
+
+extern bool host_charging_visible;
+extern bool host_charging_should_restore;
+extern unsigned host_charging_show_count;
+extern unsigned host_charging_suspend_count;
+extern bool host_control_center_visible;
+extern unsigned host_control_center_show_count;
+extern unsigned host_control_center_suspend_count;
+extern unsigned host_control_center_resume_count;
+extern bool host_task_switcher_visible;
+extern unsigned host_task_switcher_show_count;
+extern unsigned host_task_switcher_suspend_count;
+extern char host_surface_order[8];
+extern unsigned host_surface_order_count;
 static bool s_touch_gpio_irq_enabled;
 static bool s_touch_enabled_at_display_commit;
 static bool s_touch_irq_enabled_at_display_commit;
@@ -316,6 +330,18 @@ static void _mock_reset(void)
     s_registered_panel = NULL;
     s_registered_tear_mode = ESP_LV_ADAPTER_TEAR_AVOID_MODE_DEFAULT;
     s_touch_enabled = false;
+    host_charging_visible = false;
+    host_charging_should_restore = false;
+    host_charging_show_count = 0U;
+    host_charging_suspend_count = 0U;
+    host_control_center_visible = false;
+    host_control_center_show_count = 0U;
+    host_control_center_suspend_count = 0U;
+    host_control_center_resume_count = 0U;
+    host_task_switcher_visible = false;
+    host_task_switcher_show_count = 0U;
+    host_task_switcher_suspend_count = 0U;
+    host_surface_order_count = 0U;
     s_touch_gpio_irq_enabled = false;
     s_touch_enabled_at_display_commit = false;
     s_touch_irq_enabled_at_display_commit = false;
@@ -1223,6 +1249,16 @@ esp_err_t app_manager_navigation_init(void)
     return ESP_OK;
 }
 
+esp_err_t app_manager_navigation_suspend_begin(void)
+{
+    return ESP_OK;
+}
+
+esp_err_t app_manager_navigation_suspend_end(void)
+{
+    return ESP_OK;
+}
+
 esp_err_t app_manager_navigation_deinit(void)
 {
     _mock_observe_initializing_or_deinitializing();
@@ -1466,17 +1502,18 @@ void app_manager_lifecycle_force_deinit(void)
 esp_err_t app_manager_mailbox_shutdown_call(app_manager_ui_call_fn callback,
         void *arg)
 {
+
     _mock_observe_initializing_or_deinitializing();
     _record_event(EVENT_LIFECYCLE_SHUTDOWN);
     if (_mock_should_fail(MOCK_LIFECYCLE_SHUTDOWN))
     {
         return s_failure.result;
     }
-    if (callback == NULL || s_live.mailbox == 0 || s_live.lifecycle == 0 ||
-            s_live.presentation == 0 || s_live.navigation != 0 ||
+    if (callback == NULL || s_live.mailbox == 0 ||
+            s_live.navigation != 0 ||
             (s_live.gesture != 0 && s_gesture_accepting) ||
             s_live.control != 0 || s_adapter_paused ||
-            !s_lifecycle_admission_closed)
+            (!s_lifecycle_admission_closed && s_live.lifecycle != 0))
     {
         s_contract_error = true;
         return ESP_FAIL;
@@ -1631,6 +1668,7 @@ bool app_manager_control_notify_touch_activity_from_isr(void)
 static void _check_clean_state(void)
 {
     CHECK(!app_manager_is_initialized());
+    CHECK(app_manager_get_device_info() == NULL);
     CHECK(_mock_resources_are_zero());
     CHECK(!s_order_error);
     CHECK(!s_contract_error);
@@ -1657,6 +1695,11 @@ static void _init_then_deinit_successfully(void)
     unsigned theme_detach_calls = s_calls[MOCK_THEME_LVGL_DETACH];
     CHECK(app_manager_init(&config) == ESP_OK);
     CHECK(app_manager_is_initialized());
+    const app_manager_device_info_t *device_info =
+        app_manager_get_device_info();
+    CHECK(device_info != NULL);
+    CHECK(device_info->panel == config.device_info.panel);
+    CHECK(device_info->platform == config.device_info.platform);
     CHECK(s_live.fonts == APP_THEME_FONT_MAX);
     CHECK(s_calls[MOCK_FONT_INIT] - font_init_calls == APP_THEME_FONT_MAX);
     CHECK(s_calls[MOCK_THEME_LVGL_ATTACH] == theme_attach_calls + 1U);
@@ -1712,6 +1755,27 @@ static void _test_invalid_config_and_ready_state(void)
     config = _make_config();
     config.res_fs_letter = 0;
     CHECK(app_manager_init(&config) == ESP_ERR_INVALID_ARG);
+    _check_clean_state();
+
+    _mock_reset();
+    static const uint16_t short_fonts[APP_THEME_FONT_MAX - 1U] =
+    {
+        24U, 20U, 30U, 36U, 56U, 64U,
+    };
+    config = _make_config();
+    config.font_sizes = short_fonts;
+    config.font_count = APP_THEME_FONT_MAX - 1U;
+    CHECK(app_manager_init(&config) == ESP_ERR_INVALID_ARG);
+    _check_clean_state();
+
+    _mock_reset();
+    static const uint16_t configured_fonts[APP_THEME_FONT_MAX] =
+        APP_THEME_FONT_SIZES;
+    config = _make_config();
+    config.font_sizes = configured_fonts;
+    config.font_count = APP_THEME_FONT_MAX;
+    CHECK(app_manager_init(&config) == ESP_OK);
+    CHECK(app_manager_deinit() == ESP_OK);
     _check_clean_state();
 
     _mock_reset();
@@ -2040,6 +2104,7 @@ static void _test_cleanup_failure_is_retryable(mock_op_t cleanup_op)
     _mock_inject(cleanup_op, 1);
     CHECK(app_manager_deinit() == ESP_FAIL);
     CHECK(!app_manager_is_initialized());
+
     CHECK(!_mock_resources_are_zero());
     CHECK(!s_order_error);
     CHECK(!s_contract_error);
@@ -2189,6 +2254,97 @@ static void _test_display_sleep_recovery_transaction(void)
     _check_clean_state();
 }
 
+static void _test_aborted_sleep_restores_visible_surfaces(void)
+{
+    _mock_reset();
+    app_manager_config_t config = _make_config();
+    CHECK(app_manager_init(&config) == ESP_OK);
+
+    host_control_center_visible = true;
+    host_task_switcher_visible = true;
+    /* Logical visibility, not the LVGL surface flag, drives the snapshot. */
+    host_charging_visible = false;
+    host_charging_should_restore = true;
+
+    CHECK(app_manager_display_sleep_prepare() == ESP_OK);
+    CHECK(!host_control_center_visible);
+    CHECK(!host_task_switcher_visible);
+    CHECK(!host_charging_visible);
+    CHECK(!host_charging_should_restore);
+
+    app_manager_display_sleep_abort();
+    CHECK(app_manager_display_sleep_recover() == ESP_OK);
+    CHECK(app_manager_display_refresh_without_touch() == ESP_OK);
+    CHECK(host_control_center_visible);
+    CHECK(host_task_switcher_visible);
+    CHECK(host_charging_visible);
+    CHECK(host_charging_should_restore);
+    CHECK(host_surface_order_count == 3U);
+    CHECK(host_surface_order[0] == 'C');
+    CHECK(host_surface_order[1] == 'S');
+    CHECK(host_surface_order[2] == 'G');
+    CHECK(!s_touch_enabled);
+
+    CHECK(app_manager_display_enable_touch() == ESP_OK);
+    CHECK(host_control_center_visible);
+    CHECK(host_task_switcher_visible);
+    CHECK(host_charging_visible);
+    CHECK(host_charging_should_restore);
+    CHECK(app_manager_deinit() == ESP_OK);
+    _check_clean_state();
+}
+
+static void _test_fence_failure_preserves_abort_restore(void)
+{
+    _mock_reset();
+    app_manager_config_t config = _make_config();
+    CHECK(app_manager_init(&config) == ESP_OK);
+    host_control_center_visible = true;
+
+    _mock_inject(MOCK_IO_FENCE, 1);
+    CHECK(app_manager_display_sleep_prepare() == ESP_FAIL);
+    CHECK(!host_control_center_visible);
+
+    _mock_clear_injection();
+    CHECK(app_manager_display_sleep_prepare() == ESP_OK);
+    CHECK(app_manager_display_sleep_recover() == ESP_OK);
+    CHECK(app_manager_display_refresh_without_touch() == ESP_OK);
+    CHECK(host_control_center_visible);
+    CHECK(host_control_center_show_count == 1U);
+    CHECK(app_manager_deinit() == ESP_OK);
+    _check_clean_state();
+}
+
+static void _test_abort_snapshot_is_not_overwritten(void)
+{
+    _mock_reset();
+    app_manager_config_t config = _make_config();
+    CHECK(app_manager_init(&config) == ESP_OK);
+
+    host_control_center_visible = true;
+    host_task_switcher_visible = true;
+    host_charging_visible = false;
+    host_charging_should_restore = true;
+    CHECK(app_manager_display_sleep_prepare() == ESP_OK);
+    app_manager_display_sleep_abort();
+    CHECK(app_manager_display_sleep_recover() == ESP_OK);
+
+    /* The first snapshot is still pending. A second prepare while the
+     * surfaces are hidden must not replace it with false flags. */
+    host_surface_order_count = 0U;
+    CHECK(app_manager_display_sleep_prepare() == ESP_OK);
+    app_manager_display_sleep_abort();
+    CHECK(app_manager_display_sleep_recover() == ESP_OK);
+    CHECK(app_manager_display_refresh_without_touch() == ESP_OK);
+    CHECK(host_control_center_visible);
+    CHECK(host_task_switcher_visible);
+    CHECK(host_charging_visible);
+    CHECK(host_charging_should_restore);
+    CHECK(host_surface_order_count == 3U);
+    CHECK(app_manager_deinit() == ESP_OK);
+    _check_clean_state();
+}
+
 static void _test_initial_display_commit_fences_before_panel_enable(void)
 {
     _mock_reset();
@@ -2203,7 +2359,22 @@ static void _test_initial_display_commit_fences_before_panel_enable(void)
     CHECK(!s_touch_enabled);
     CHECK(s_touch_gpio_irq_enabled);
     CHECK(s_events[s_event_count - 1U] == EVENT_DISPLAY_COMMIT);
-    CHECK(s_events[s_event_count - 2U] == EVENT_TOUCH_DISABLE);
+    CHECK(s_events[s_event_count - 2U] == EVENT_IO_FENCE);
+    bool touch_disabled_before_fence = false;
+    bool touch_disable_seen = false;
+    for (size_t index = 0U; index < s_event_count; ++index)
+    {
+        if (s_events[index] == EVENT_TOUCH_DISABLE)
+        {
+            touch_disable_seen = true;
+        }
+        else if (s_events[index] == EVENT_IO_FENCE)
+        {
+            touch_disabled_before_fence = touch_disable_seen;
+            break;
+        }
+    }
+    CHECK(touch_disabled_before_fence);
     s_event_count = 0;
     CHECK(app_manager_display_enable_startup_touch() == ESP_OK);
     CHECK(s_event_count == 3U);
@@ -2595,6 +2766,9 @@ int main(void)
     _test_refresh_without_touch_requires_explicit_enable();
     _test_panel_proxy_delegate_lifetime();
     _test_display_sleep_recovery_transaction();
+    _test_aborted_sleep_restores_visible_surfaces();
+    _test_fence_failure_preserves_abort_restore();
+    _test_abort_snapshot_is_not_overwritten();
     _test_display_refresh_fence_failure();
     _test_display_refresh_draw_failure();
     _test_display_refresh_requires_active_screen();

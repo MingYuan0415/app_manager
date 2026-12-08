@@ -164,6 +164,18 @@ typedef void (*app_manager_lifecycle_admission_hook_t)(void);
  */
 void app_manager_lifecycle_host_set_admission_hook(
     app_manager_lifecycle_admission_hook_t hook);
+
+/**
+ * @brief Test-only control of the target-recovery retry flag.
+ * @param pending selects whether the next navigation retries the active page.
+ */
+void app_manager_lifecycle_host_set_target_recovery_pending(bool pending);
+
+/** @brief Test-only read of the navigation model invariants. */
+bool app_manager_lifecycle_host_model_invariants(void);
+
+/** @brief Test-only read of the active App active flag. */
+bool app_manager_lifecycle_host_active_app_active(void);
 #endif
 
 #endif /* __APP_MANAGER_LIFECYCLE_H__ */

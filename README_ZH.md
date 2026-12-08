@@ -242,8 +242,8 @@ ONSTART -> ONMOUNT -> ONRESUME -> ONPAUSE -> ONUNMOUNT -> ONSTOP
 - 框架会在 `UNMOUNT` 删除 Page Screen 时保存最多四个可垂直滚动后代的滚动偏移，并在下一次
   `ONMOUNT` 后恢复；每个后代用最多八层子对象索引路径定位。这样在 Page 实例生命周期内，
   前进/返回、应用切换和屏幕暂停/恢复都能保持可见位置。页面仍需在 `ONMOUNT` 中从干净对象树
-  创建 UI，不需要保存任何 LVGL 指针。`ONNEWINTENT` 会丢弃待恢复的滚动快照，因为新参数
-  代表新的内容意图。
+  创建 UI，不需要保存任何 LVGL 指针。`ONNEWINTENT` 仅在参数存在性或内容变化时丢弃待恢复的
+  滚动快照；无参数或相同意图重入会保留该快照。
 
 ## 7. 独立 Screen 与转换引擎
 
@@ -505,9 +505,10 @@ worker 从不执行它。持久化因此不归 app_manager：`volume` 这个 key
 它在 `audio_service_init()` 之后恢复、由工厂复位擦除；`main/app_runtime_control.c`
 只转调落定请求，因此表面仍然区分「拖动预览」与「已提交电平」，却不必知道电平存在何处。
 
-门禁与所有权套用任务切换器：Screen 稳定、无转场、未 suspend、任务切换器不可见时才允许
-拉取；navigation begin 同步隐藏（取消过渡）；screen suspend 取消动画并隐藏；deinit 先取消
-动画再释放表面与捕获带。
+门禁与所有权套用任务切换器：捕获带在系统表面覆盖其上时仍保持可点击，按下时的就绪检查
+会拒绝任务切换器可见、转场进行中或 Screen 非 active 的拉取；不再用缓存的「切换器可见」
+标志隐藏捕获带。navigation begin 同步隐藏表面（取消过渡）；screen suspend 先暂停 Page，
+再取消动画并隐藏；deinit 先取消动画再释放表面与捕获带。
 
 运行时开关与公共 API：
 
@@ -534,17 +535,22 @@ Page。只有在收到有效充电快照时才在 LVGL Sys Layer 创建一个不
 关闭表面。它唯一的动效是内容列 120 ms 的不透明度淡入，满足解析后的 `micro` 动效预算。
 
 输入所有权覆盖完整的物理按键序列。表面可见时，首个 DOWN/CLICK/LONG_PRESS 由 App
-Manager 消费并投递关闭；后续 UP 与 CLICK 也一并消费，因此关闭后 POWER 不会关屏、
-HOME 不会导航；长按会消费其后的 UP 而不产生 click。
+Manager 消费、投递关闭，并仍通知 PM 用户活动，因此按键即使不进入正常 PM 输入路径也能
+唤醒 dim 屏幕；后续 UP 与 CLICK 也一并消费，因此关闭后 POWER 不会关屏、HOME 不会
+导航；长按会消费其后的 UP 而不产生 click。
 
 功率桥在 publisher task 调用 `app_manager_charging_update(info)`。初始化后的第一条有效
 充电快照即视为上升沿，即使设备开机时已经在充电。每个充电会话只显示一次；用户关闭后
 锁存到充电状态下降并再次上升。表面可见时，后续快照原地更新百分比；未知百分比
 （`battery_percent < 0`）显示为 `--`，不伪装成 `0%`。无效快照（`valid == false`）保持
-最后一次有效的充电状态，不因 PMU 的瞬时采样失败而隐藏表面。Screen suspend 会隐藏表面
-并取消已排队的 UI 操作，但不清除会话锁存，因此唤醒时不会重放。若挂起期间屏幕唤醒请求
-被拒绝，会话保持锁存，后续充电快照会先重试唤醒再显示表面。deinit 在 LVGL worker 上
-删除表面树后再进行 presentation teardown。
+最后一次有效的充电状态，不因 PMU 的瞬时采样失败而隐藏表面。下降沿拥有 generation
+校验的关闭事务：投递失败时保留 generation 锁存，下一次充电快照会重试关闭；新的上升沿、
+screen suspend 或 deinit 也会清除该锁存。show 在发布 `visible` 后再次校验 generation，
+因此 show 窗口内拔线不会留下过期的全屏表面。Screen suspend 会隐藏表面
+并取消已排队的 UI 操作，但不清除会话锁存，因此正常唤醒不会重放。若熄屏事务中止，适配器
+的表面快照会调用充电恢复路径，恢复失败挂起前可见的会话。若挂起期间屏幕唤醒请求被拒绝，
+会话保持锁存，后续充电快照会先重试唤醒再显示表面。deinit 在 LVGL worker 上删除表面树后
+再进行 presentation teardown。
 
 ```c
 esp_err_t app_manager_charging_update(const app_manager_charging_info_t *info);
@@ -704,8 +710,9 @@ DMA/internal reserve pool（该 region 在 `heap_caps_get_total_size()` 中会�
 `CLEAR_ALL` 先切换 Home，再在同一个 gateway 命令内销毁全部非 pinned/hidden 任务
 （含打开前的前台任务），完成后关闭切换器。普通导航在执行前同步隐藏切换器；切换器
 自己发起的 `EXIT` 通过命令级 `keep_switcher_alive` 标记保持可见并显示 busy 外壳，
-完成或失败后原地重建。screen suspend 先取消指针序列、清空任务行与 busy 外壳并隐藏
-表面（root 骨架保留），再进入页面 PAUSE；resume 后保持关闭。
+完成或失败后原地重建。screen suspend 先禁用触摸并挂起边缘返回，暂停 Page，再取消指针
+序列、清空任务行与 busy 外壳并隐藏表面（root 骨架保留）；resume 后保持关闭。直接关闭
+（背景、当前行或边缘返回）不会隐藏控制中心捕获带，下一次拉取仍然可用。
 deinit 删除切换器和 presentation Sys Layer 对象。
 
 最近任务数据由 `app_manager_get_recent_tasks()` 提供：按 MRU 顺序返回最多
@@ -720,16 +727,23 @@ descriptor（含 `display_name` 和 `icon_id`）、保留的当前 Page ID、`ac
 Screen suspend 不播放动画：
 
 ```text
+关闭导航/系统表面准入并排空已准入命令
+禁用触摸，挂起边缘返回
 快进当前动画并提交稳定 target
 current PAUSE
 load neutral
 current UNMOUNT，删除 Page Screen
 保存运行 App 数快照
-关闭 Screen 访问准入并排空在途访问
+记录可见系统表面快照，然后隐藏表面
+拒绝新 Screen 访问并等待在途访问
 pause LVGL adapter
 等待 panel IO / DMA fence
 提交硬件 suspend
 ```
+
+表面快照在硬件 suspend 提交后，或成功的中止恢复 refresh 消费后清除。事务中止时，
+下一次成功 refresh 会在无触摸收尾之后按控制中心、任务切换器、充电表面的顺序恢复失败
+挂起前可见的表面（充电最后恢复并置顶）；正常唤醒保持这些表面关闭。
 
 Screen resume 同样不播放动画：
 
@@ -752,7 +766,7 @@ running-count 快照；其余 active/present 查询返回 `false` 或 `NULL`。
 1. app-control 停止生产者、注销输入并取消 standby（`app_manager_control_deinit`）；
 2. 边缘返回停止准入；navigation 停止准入、排空命令并快进最后动画；
 3. lifecycle 置 CLOSED，等待已准入访问退出；
-4. UI worker 依次 deinit 控制中心、任务切换器、lifecycle（PAUSE/UNMOUNT/STOP、
+4. UI worker 依次 deinit 充电表面、控制中心、任务切换器、lifecycle（PAUSE/UNMOUNT/STOP、
    删除 Screen、释放运行节点）、边缘返回对象和 presentation（neutral Screen、屏障、
    completion timer）；
 5. 重置 registry，关闭 mailbox 并释放命令池；
@@ -760,8 +774,10 @@ running-count 快照；其余 active/present 查询返回 `false` 或 `NULL`。
 7. deinit LVGL adapter；
 8. 释放资源映射（mmap assets）。
 
-任一步清理失败都保留对应 ready/ownership 状态；再次调用 `app_manager_deinit()` 继续
-重试。冷启动、Screen resume 和 deinit 不播放页面动画。
+任一步清理失败都保留对应 ready/ownership 状态。一旦 mailbox shutdown call 已开始，
+后续 `app_manager_deinit()` 即使 lifecycle 阶段已经 retire，也通过
+`mailbox_shutdown_call` 重试；admission 关闭后不再使用普通 `ui_call`。冷启动、Screen
+resume 和 deinit 不播放页面动画。
 
 ## 11. 显示与 PM 协作
 
