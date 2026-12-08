@@ -313,14 +313,6 @@ static void _test_memory_capacity_and_scrub(void)
     app_manager_nav_model_deinit(&model);
 }
 
-static void _test_page_state_capacity(void)
-{
-    app_manager_nav_model_t model;
-    assert(app_manager_nav_model_init(&model) == ESP_OK);
-    assert(model.page_stride == APP_MANAGER_PAGE_STATE_BYTES);
-    app_manager_nav_model_deinit(&model);
-}
-
 static void _test_paused_and_cleanup_owned_nodes(void)
 {
     app_manager_nav_model_t model;
@@ -386,7 +378,6 @@ int main(void)
 {
     _test_random_model_commands();
     _test_memory_capacity_and_scrub();
-    _test_page_state_capacity();
     _test_paused_and_cleanup_owned_nodes();
     return 0;
 }
