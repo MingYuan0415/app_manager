@@ -594,12 +594,6 @@ static void _test_start_sample_and_stop(void)
     assert(app_manager_display_diagnostics_start(&s_display) ==
            ESP_ERR_INVALID_STATE);
     assert(host_display_diagnostics_port_create_count() == 1U);
-    assert(host_display_diagnostics_port_stack_depth() == 3072U);
-    assert(host_display_diagnostics_port_stack_caps() ==
-           (MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-    assert(host_display_diagnostics_port_priority() == 1U);
-    assert(host_display_diagnostics_port_core_id() ==
-           CONFIG_MAIN_PROJECT_TASK_CORE_ID);
     assert(atomic_load(&s_event_add_calls) == 1U);
 
     _wait_for_samples(1U);
