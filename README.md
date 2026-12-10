@@ -461,7 +461,7 @@ clamped to lower and upper bounds:
 | Armed release hysteresis | 1/5 of the commit distance, clamped to 10..18 px |
 | Canvas size | fixed 64x144 px, never scaled or deformed during the gesture |
 | Indicator Y anchor | centered on the touch point at press time, clamped to an 8 px vertical margin, fixed within the gesture |
-| Indicator style | fixed `APP_THEME_COLOR_PLUME_HI` (`#222A31`), opacity 220; only the contour edge uses 1 px alpha antialiasing |
+| Indicator style | fixed `APP_THEME_COLOR_PLUME_HI` (`#2C2740`), opacity 220; only the contour edge uses 1 px alpha antialiasing |
 
 The Canvas uses one fixed 9,220-byte draw buffer (64x144 A8 plus 4 B alignment
 slack) in external RAM BSS (`APP_MANAGER_EXT_BSS` -> `.ext_ram.bss`; the product

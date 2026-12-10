@@ -1019,7 +1019,7 @@ static void _cc_refresh_volume(void)
         {
             lv_label_set_text(s_cc.volume_label, "--");
             lv_obj_set_style_text_color(s_cc.volume_label,
-                                        lv_color_hex(APP_THEME_COLOR_INK_FAINT), 0);
+                                        lv_color_hex(APP_THEME_COLOR_INK_SOFT), 0);
         }
         return;
     }

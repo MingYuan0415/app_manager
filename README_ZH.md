@@ -373,7 +373,7 @@ Q15 整数运算程序化生成。indicator 从本次手势所属的屏幕外侧
 | armed 回退滞回 | 提交距离的 1/5，限制为 10..18 px |
 | Canvas 尺寸 | 固定 64x144 px，手势期间不缩放、不变形 |
 | indicator Y 锚点 | 按下时以触点居中并限制 8 px 垂直边距，本次手势内保持固定 |
-| indicator 样式 | 固定 `APP_THEME_COLOR_PLUME_HI`（`#222A31`）、不透明度 220；仅轮廓边缘使用 1 px alpha 抗锯齿 |
+| indicator 样式 | 固定 `APP_THEME_COLOR_PLUME_HI`（`#2C2740`）、不透明度 220；仅轮廓边缘使用 1 px alpha 抗锯齿 |
 
 Canvas 使用一块 9,220 bytes（64x144 A8 + 4 B 对齐余量）的固定外部 RAM BSS draw buffer
 （`APP_MANAGER_EXT_BSS` -> `.ext_ram.bss`；产品启用
