@@ -165,7 +165,7 @@ typedef enum
     APP_MANAGER_APP_FLAG_NONE = 0,       /**< No special policy. */
     APP_MANAGER_APP_FLAG_PINNED = 1U << 0, /**< Never evict automatically. */
     APP_MANAGER_APP_FLAG_HIDDEN = 1U << 1, /**< Omit from normal launchers. */
-    /** Skip the implicit root when OPEN_PAGE starts the app on another page. */
+    /** Skip the implicit root and retire a topmost root on a new page push. */
     APP_MANAGER_APP_FLAG_TRANSIENT_ROOT = 1U << 2,
 } app_manager_app_flag_t;
 
@@ -185,6 +185,8 @@ typedef struct app_manager_page_route
     const char *page_id; /**< Stable page identifier within the owning app. */
     const app_manager_page_definition_t *definition; /**< Shared implementation. */
     void *user_data; /**< Stable route-specific handler user data, or NULL. */
+    /** Retain this page within a transient flow, not on a normal page push. */
+    bool transient;
 } app_manager_page_route_t;
 
 /**

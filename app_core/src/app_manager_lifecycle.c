@@ -1242,6 +1242,56 @@ static esp_err_t _lifecycle_rollback_target(void)
     return result;
 }
 
+static bool _lifecycle_is_transient_predecessor(
+    const app_manager_page_node_t *page,
+    const app_manager_page_route_t *target)
+{
+    const app_manager_app_desc_t *descriptor = page->app->descriptor;
+    return (page->route->transient && !target->transient) ||
+           ((descriptor->flags & APP_MANAGER_APP_FLAG_TRANSIENT_ROOT) != 0U &&
+            strcmp(page->route->page_id, descriptor->root_page_id) == 0);
+}
+
+static esp_err_t _lifecycle_retire_transient_pages(bool defer_cleanup)
+{
+    if (!s_transition.target_page_created)
+    {
+        return ESP_OK;
+    }
+    app_manager_app_node_t *app = s_transition.target_app;
+    const app_manager_page_route_t *target = s_transition.target_page->route;
+    app_manager_page_node_t *oldest = NULL;
+    for (app_manager_page_node_t *page = app->current_page;
+            page != NULL && _lifecycle_is_transient_predecessor(page, target);
+            page = page->previous)
+    {
+        oldest = page;
+    }
+    while (oldest != NULL)
+    {
+        app_manager_page_node_t *next = oldest->next;
+        if (defer_cleanup)
+        {
+            app_manager_nav_model_unlink_page(app, oldest);
+            oldest->cleanup_pending = true;
+        }
+        else
+        {
+            esp_err_t result = _lifecycle_stop_page(oldest);
+            if (result == ESP_OK)
+            {
+                result = _lifecycle_free_page(oldest);
+            }
+            if (result != ESP_OK)
+            {
+                return result;
+            }
+        }
+        oldest = next;
+    }
+    return ESP_OK;
+}
+
 static void _lifecycle_commit_target(void)
 {
     if ((s_transition.kind == LIFECYCLE_TRANSITION_FORWARD_PAGE ||
@@ -1281,7 +1331,7 @@ static void _lifecycle_defer_source_cleanup(void)
         if (source_page != NULL && source_page->in_use)
         {
             source_page->active = false;
-            source_page->unmount_pending = true;
+            source_page->unmount_pending = source_page->screen != NULL;
         }
         if (source_app != NULL && source_app != s_transition.target_app)
         {
@@ -1363,6 +1413,7 @@ static void _lifecycle_keep_target_foreground(void)
     esp_err_t result = _lifecycle_stabilize_target();
 
     _lifecycle_defer_source_cleanup();
+    (void)_lifecycle_retire_transient_pages(true);
     _lifecycle_commit_target();
     if (result != ESP_OK)
     {
@@ -1586,6 +1637,11 @@ static esp_err_t _lifecycle_finalize_forward(void)
             goto rollback;
         }
         s_transition.source_unmounted = true;
+    }
+    result = _lifecycle_retire_transient_pages(false);
+    if (result != ESP_OK)
+    {
+        goto rollback;
     }
     _lifecycle_commit_target();
     return result;

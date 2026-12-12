@@ -96,6 +96,8 @@ static page_state_t s_a_one = {.name = "a/one", .app_id = "a"};
 static page_state_t s_a_two = {.name = "a/two", .app_id = "a"};
 static page_state_t s_b_root = {.name = "b/root", .app_id = "b"};
 static page_state_t s_b_one = {.name = "b/one", .app_id = "b"};
+static page_state_t s_b_gate = {.name = "b/gate", .app_id = "b"};
+static page_state_t s_b_confirm = {.name = "b/confirm", .app_id = "b"};
 static page_state_t s_c_root = {.name = "c/root", .app_id = "c"};
 static page_state_t s_e_root = {.name = "e/root", .app_id = "e"};
 static page_state_t s_home_root =
@@ -109,6 +111,8 @@ static page_state_t *const s_page_states[] =
     &s_a_two,
     &s_b_root,
     &s_b_one,
+    &s_b_gate,
+    &s_b_confirm,
     &s_c_root,
     &s_home_root,
 };
@@ -513,6 +517,18 @@ static const app_manager_page_route_t s_b_routes[] =
         .page_id = "one",
         .definition = &s_shared_page_definition,
         .user_data = &s_b_one,
+    },
+    {
+        .page_id = "gate",
+        .definition = &s_shared_page_definition,
+        .user_data = &s_b_gate,
+        .transient = true,
+    },
+    {
+        .page_id = "confirm",
+        .definition = &s_shared_page_definition,
+        .user_data = &s_b_confirm,
+        .transient = true,
     },
 };
 
@@ -2109,14 +2125,121 @@ static void _test_open_page_root_policy(void)
     assert(app_page_is_actived("b", "root"));
     call = _request(APP_MANAGER_NAV_OP_RUN, "a", NULL);
     assert(_navigate(&call) == ESP_OK);
+    assert(app_manager_is_page_present("b", "root"));
+    s_b_root.stop_failures = 1U;
+    call = _request(APP_MANAGER_NAV_OP_OPEN_PAGE, "b", "one");
+    assert(_navigate(&call) == ESP_FAIL);
+    assert(app_page_is_actived("a", "one"));
+    assert(app_manager_is_page_present("b", "root"));
+    assert(!app_manager_is_page_present("b", "one"));
     call = _request(APP_MANAGER_NAV_OP_OPEN_PAGE, "b", "one");
     assert(_navigate(&call) == ESP_OK);
+    assert(!app_manager_is_page_present("b", "root"));
+    _expect_back_target(APP_MANAGER_LIFECYCLE_BACK_TARGET_APP, "b");
+    call = _request(APP_MANAGER_NAV_OP_OPEN_PAGE, "b", "root");
+    assert(_navigate(&call) == ESP_OK);
+    assert(app_page_is_actived("b", "root"));
+    assert(s_b_root.messages[APP_MANAGER_MSG_ONSTART] == root_starts + 2U);
     _expect_back_target(APP_MANAGER_LIFECYCLE_BACK_TARGET_PAGE, "b");
     call = _request(APP_MANAGER_NAV_OP_BACK, NULL, NULL);
     assert(_navigate(&call) == ESP_OK);
-    assert(app_page_is_actived("b", "root"));
+    assert(app_page_is_actived("b", "one"));
+    call = _request(APP_MANAGER_NAV_OP_BACK, NULL, NULL);
+    assert(_navigate(&call) == ESP_OK);
+    assert(app_page_is_actived("a", "one"));
+    call = _request(APP_MANAGER_NAV_OP_EXIT, "a", NULL);
+    assert(_navigate(&call) == ESP_OK);
+}
+
+static void _test_transient_page_flow(void)
+{
+    _trace_reset();
+    nav_call_t call = _request(APP_MANAGER_NAV_OP_RUN, "b", NULL);
+    assert(_navigate(&call) == ESP_OK);
+    call = _request(APP_MANAGER_NAV_OP_OPEN_PAGE, "b", "gate");
+    assert(_navigate(&call) == ESP_OK);
+    assert(!app_manager_is_page_present("b", "root"));
+    call = _request(APP_MANAGER_NAV_OP_OPEN_PAGE, "b", "confirm");
+    assert(_navigate(&call) == ESP_OK);
+    call = _request(APP_MANAGER_NAV_OP_BACK, NULL, NULL);
+    assert(_navigate(&call) == ESP_OK);
+    assert(app_page_is_actived("b", "gate"));
+
+    call = _request(APP_MANAGER_NAV_OP_OPEN_PAGE, "b", "confirm");
+    assert(_navigate(&call) == ESP_OK);
+    s_b_gate.stop_failures = 1U;
+    call = _request(APP_MANAGER_NAV_OP_OPEN_PAGE, "b", "one");
+    assert(_navigate(&call) == ESP_FAIL);
+    assert(app_page_is_actived("b", "confirm"));
+    assert(app_manager_is_page_present("b", "gate"));
+    assert(!app_manager_is_page_present("b", "one"));
+    call = _request(APP_MANAGER_NAV_OP_OPEN_PAGE, "b", "one");
+    assert(_navigate(&call) == ESP_OK);
+    assert(!app_manager_is_page_present("b", "confirm"));
+    assert(!app_manager_is_page_present("b", "gate"));
+
+    call = _request(APP_MANAGER_NAV_OP_OPEN_PAGE, "b", "gate");
+    assert(_navigate(&call) == ESP_OK);
+    call = _request(APP_MANAGER_NAV_OP_OPEN_PAGE, "b", "root");
+    assert(_navigate(&call) == ESP_OK);
+    assert(!app_manager_is_page_present("b", "gate"));
+    assert(app_manager_is_page_present("b", "one"));
     call = _request(APP_MANAGER_NAV_OP_EXIT, "b", NULL);
     assert(_navigate(&call) == ESP_OK);
+}
+
+static void _test_transient_root_rollback(void)
+{
+    _trace_reset();
+    nav_call_t call = _request(APP_MANAGER_NAV_OP_RUN, "b", NULL);
+    assert(_navigate(&call) == ESP_OK);
+    const unsigned stops = s_b_root.messages[APP_MANAGER_MSG_ONSTOP];
+    s_presentation.start_failures = 1U;
+    call = _request(APP_MANAGER_NAV_OP_OPEN_PAGE, "b", "one");
+    assert(_navigate(&call) == ESP_FAIL);
+    assert(app_page_is_actived("b", "root"));
+    assert(s_b_root.messages[APP_MANAGER_MSG_ONSTOP] == stops);
+
+    s_b_root.stop_failures = 1U;
+    call = _request(APP_MANAGER_NAV_OP_OPEN_PAGE, "b", "one");
+    assert(_navigate(&call) == ESP_FAIL);
+    assert(app_page_is_actived("b", "root"));
+    assert(!app_manager_is_page_present("b", "one"));
+    assert(_live_screen_count() == 1U);
+
+    s_b_root.stop_failures = 1U;
+    s_b_one.pause_failures = 1U;
+    call = _request(APP_MANAGER_NAV_OP_OPEN_PAGE, "b", "one");
+    assert(_navigate(&call) == ESP_FAIL);
+    assert(app_page_is_actived("b", "one"));
+    assert(!app_manager_is_page_present("b", "root"));
+    assert(s_b_root.messages[APP_MANAGER_MSG_ONSTOP] == stops + 2U);
+    call = _request(APP_MANAGER_NAV_OP_RUN, "b", NULL);
+    assert(_navigate(&call) == ESP_OK);
+    assert(s_b_root.messages[APP_MANAGER_MSG_ONSTOP] == stops + 3U);
+    call = _request(APP_MANAGER_NAV_OP_EXIT, "b", NULL);
+    assert(_navigate(&call) == ESP_OK);
+    assert(_live_screen_count() == 0U);
+}
+
+static void _test_background_root_rollback_keeps_back_target(void)
+{
+    _trace_reset();
+    nav_call_t call = _request(APP_MANAGER_NAV_OP_RUN, "b", NULL);
+    assert(_navigate(&call) == ESP_OK);
+    call = _request(APP_MANAGER_NAV_OP_RUN, "a", NULL);
+    assert(_navigate(&call) == ESP_OK);
+    s_b_root.stop_failures = 1U;
+    s_b_one.pause_failures = 1U;
+    call = _request(APP_MANAGER_NAV_OP_OPEN_PAGE, "b", "one");
+    assert(_navigate(&call) == ESP_FAIL);
+    assert(app_page_is_actived("b", "one"));
+    assert(!app_manager_is_page_present("b", "root"));
+    assert(app_manager_lifecycle_host_model_invariants());
+    _expect_back_target(APP_MANAGER_LIFECYCLE_BACK_TARGET_APP, "b");
+    call = _request(APP_MANAGER_NAV_OP_BACK, NULL, NULL);
+    assert(_navigate(&call) == ESP_OK);
+    assert(app_page_is_actived("a", "root"));
     call = _request(APP_MANAGER_NAV_OP_EXIT, "a", NULL);
     assert(_navigate(&call) == ESP_OK);
 }
@@ -2455,6 +2578,9 @@ int main(void)
     _test_ops_pause_cleanup_retry();
     _test_empty_ops_are_noop();
     _test_open_page_root_policy();
+    _test_transient_page_flow();
+    _test_transient_root_rollback();
+    _test_background_root_rollback_keeps_back_target();
     _test_page_stack_snapshot();
     _test_recent_tasks_snapshot();
     _test_product_eviction_recents();

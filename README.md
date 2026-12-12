@@ -769,11 +769,21 @@ another explicit navigation operation.
 - on a cold start, create the root Page followed by the target Page if distinct.
   An App with `APP_MANAGER_APP_FLAG_TRANSIENT_ROOT` creates only the requested
   Page. A cold `RUN` or an explicit request for the root still opens the root.
-  The flag has no effect once the App is resident.
 - if the App is in the background, bring it to the foreground;
 - if the Page already exists, update the intent and perform a back-to;
 - if the Page does not exist, create it and push it onto the target App page
   stack.
+
+When pushing a new Page into a resident App, the framework retires a topmost
+root marked by `APP_MANAGER_APP_FLAG_TRANSIENT_ROOT`, even when the App was in
+the background. Switching Apps alone does not remove the root.
+
+Routes with `.transient = true` retain Back history within a multi-page flow.
+Pushing a non-transient Page retires consecutive transient Pages from the top
+of the target stack, preserving earlier ordinary Pages. Both retirement rules
+run during transition finalization, before navigation completion, without a
+second mailbox request. If STOP fails, navigation reports the error and attempts
+to restore the source. Already stopped instances are not restarted.
 
 ### 8.1 Synchronous API
 

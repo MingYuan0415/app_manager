@@ -582,10 +582,18 @@ esp_err_t app_manager_charging_update(const app_manager_charging_info_t *info);
 
 - 冷启动时默认先创建根页，目标页与根页不同时再创建目标页。声明
   `APP_MANAGER_APP_FLAG_TRANSIENT_ROOT` 的 App 只创建目标页。`RUN` 冷启动或显式
-  请求根页时仍打开根页。该标志不改变已驻留 App 的导航规则。
+  请求根页时仍打开根页。
 - App 在后台时把它提到前台；
 - Page 已存在时更新 intent，并执行一次 back-to；
 - Page 不存在时创建并压入目标 App 的页面栈。
+
+向已驻留的 App 压入新页时，如果栈顶是由 `APP_MANAGER_APP_FLAG_TRANSIENT_ROOT`
+标记的根页，框架会移除它，即使该 App 原本在后台。仅切换应用不会移除根页。
+
+声明 `.transient = true` 的路由在多页流程内保留返回历史。压入非临时页时，框架
+从目标栈顶移除连续的临时页，保留更早的普通页面。两条移除规则都在转场收尾、
+导航完成通知之前执行，无需再次投递邮箱请求。STOP 失败时，导航报告错误并尝试
+恢复来源页，不会重新启动已停止的实例。
 
 ### 8.1 同步 API
 
