@@ -391,8 +391,8 @@ Canvas 使用一块 9,220 bytes（64x144 A8 + 4 B 对齐余量）的固定外部
 解除 armed，避免阈值附近抖动反复切换。
 
 Home 根页始终没有手势返回入口，即使全局开关已启用；Home 子页返回上一 Page。
-其他 App 的子页返回上一 Page，非 Home 根页只有在 App 历史中存在前一个 App 时才能
-手势返回。没有目标时边缘标记保持无效，边缘输入继续由正常 LVGL hit-test 处理。
+其他 App 优先返回栈内的上一 Page。位于栈底时，手势返回需要 App 历史中有前一个 App。
+没有目标时边缘标记保持无效，边缘输入继续由正常 LVGL hit-test 处理。
 
 手势跟踪期间框架只按 `inward / trigger_distance` 更新 Canvas 的水平位置。左侧 X 从
 `-64` 移到 `0`，右侧 X 从屏宽移到“屏宽减 64”；Canvas 尺寸、轮廓、不透明度和 Y
@@ -569,7 +569,7 @@ esp_err_t app_manager_charging_update(const app_manager_charging_info_t *info);
 | `EXIT` | 退出指定 App |
 | `EXIT_SELF` | 退出发起生命周期回调所属的 App |
 | `OPEN_PAGE` | 打开静态 Page；必要时启动或前置目标 App |
-| `BACK` | 返回一页；根页返回等价于退出当前 App |
+| `BACK` | 返回栈内的上一 Page，位于栈底时退出当前 App |
 | `BACK_TO` | 返回到当前 App 栈中已有的指定 Page |
 | `REMOVE_PAGE` | 删除指定 Page；删除当前页按 BACK 处理 |
 | `CLEANUP_BACKGROUND` | 重试清理所有非 pinned 后台 App |
@@ -580,7 +580,9 @@ esp_err_t app_manager_charging_update(const app_manager_charging_info_t *info);
 
 `OPEN_PAGE` 只接受 registry 中的静态 Page ID：
 
-- App 不存在时创建 App、根页以及目标页；
+- 冷启动时默认先创建根页，目标页与根页不同时再创建目标页。声明
+  `APP_MANAGER_APP_FLAG_TRANSIENT_ROOT` 的 App 只创建目标页。`RUN` 冷启动或显式
+  请求根页时仍打开根页。该标志不改变已驻留 App 的导航规则。
 - App 在后台时把它提到前台；
 - Page 已存在时更新 intent，并执行一次 back-to；
 - Page 不存在时创建并压入目标 App 的页面栈。

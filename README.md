@@ -486,9 +486,9 @@ hysteresis" leaves armed, so jitter around the threshold does not flip the state
 repeatedly.
 
 Home's root page never has a gesture back entry even when the global switch is
-enabled; a Home sub-page returns to its previous Page. A sub-page of another App
-returns to the previous Page, and a non-Home root page can gesture back only
-when a previous App exists in the App history. With no target the edge markers
+enabled; a Home sub-page returns to its previous Page. Other Apps return to the
+previous retained Page. At the bottom of the stack, gesture back requires a
+previous App in the App history. With no target the edge markers
 stay inactive and edge input continues through the normal LVGL hit-test.
 
 During gesture tracking the framework only updates the Canvas horizontal
@@ -754,7 +754,7 @@ All navigation uses `app_manager_nav_request_t`:
 | `EXIT` | Exit the specified App |
 | `EXIT_SELF` | Exit the App that owns the calling lifecycle callback |
 | `OPEN_PAGE` | Open a static Page; start or foreground the target App when needed |
-| `BACK` | Go back one page; back on a root page is equivalent to exiting the current App |
+| `BACK` | Return to the previous retained Page or exit the App at the bottom of its stack |
 | `BACK_TO` | Return to a specified Page already present in the current App stack |
 | `REMOVE_PAGE` | Delete the specified Page; deleting the current page is handled as BACK |
 | `CLEANUP_BACKGROUND` | Retry cleanup of all non-pinned background Apps |
@@ -766,7 +766,10 @@ another explicit navigation operation.
 
 `OPEN_PAGE` accepts only static Page IDs from the registry:
 
-- if the App does not exist, create the App, the root page and the target page;
+- on a cold start, create the root Page followed by the target Page if distinct.
+  An App with `APP_MANAGER_APP_FLAG_TRANSIENT_ROOT` creates only the requested
+  Page. A cold `RUN` or an explicit request for the root still opens the root.
+  The flag has no effect once the App is resident.
 - if the App is in the background, bring it to the foreground;
 - if the Page already exists, update the intent and perform a back-to;
 - if the Page does not exist, create it and push it onto the target App page

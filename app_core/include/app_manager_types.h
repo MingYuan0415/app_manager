@@ -165,6 +165,8 @@ typedef enum
     APP_MANAGER_APP_FLAG_NONE = 0,       /**< No special policy. */
     APP_MANAGER_APP_FLAG_PINNED = 1U << 0, /**< Never evict automatically. */
     APP_MANAGER_APP_FLAG_HIDDEN = 1U << 1, /**< Omit from normal launchers. */
+    /** Skip the implicit root when OPEN_PAGE starts the app on another page. */
+    APP_MANAGER_APP_FLAG_TRANSIENT_ROOT = 1U << 2,
 } app_manager_app_flag_t;
 
 /** @brief Immutable implementation shared by one or more application routes. */
@@ -326,7 +328,7 @@ typedef struct app_manager_page_stack
 {
     const char *app_id; /**< Stable application identifier. */
     char page_ids[APP_MANAGER_MAX_STACK_PAGES][APP_MANAGER_ID_BYTES];
-    size_t page_count;  /**< Number of copied IDs, root first/current last. */
+    size_t page_count;  /**< Number of copied IDs, stack bottom first/current last. */
     bool active;        /**< This is the foreground application. */
     bool transitioning; /**< A navigation transition is in progress. */
 } app_manager_page_stack_t;

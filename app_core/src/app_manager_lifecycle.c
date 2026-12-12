@@ -974,7 +974,6 @@ static esp_err_t _lifecycle_create_app(const char *app_id,
 {
     esp_err_t result = ESP_ERR_NOT_FOUND;
     app_manager_app_node_t *app = NULL;
-    app_manager_page_node_t *root = NULL;
     app_manager_page_node_t *target = NULL;
     const app_manager_app_desc_t *descriptor =
         app_manager_builtin_find_by_id(app_id);
@@ -1011,14 +1010,15 @@ static esp_err_t _lifecycle_create_app(const char *app_id,
         return ESP_ERR_NO_MEM;
     }
     app->descriptor = descriptor;
-    result = _lifecycle_create_page(app, root_route, request, true,
-                                    &root);
+    const app_manager_page_route_t *first_route =
+        (descriptor->flags & APP_MANAGER_APP_FLAG_TRANSIENT_ROOT) != 0U ?
+        target_route : root_route;
+    result = _lifecycle_create_page(app, first_route, request, true, &target);
     if (result != ESP_OK)
     {
         goto fail_app;
     }
-    target = root;
-    if (target_route != root_route)
+    if (target_route != first_route)
     {
         result = _lifecycle_create_page(app, target_route, request, true,
                                         &target);

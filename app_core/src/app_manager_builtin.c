@@ -132,7 +132,8 @@ static esp_err_t _builtin_validate_apps(const app_manager_app_desc_t *apps,
                                         size_t app_count)
 {
     const uint32_t known_flags = APP_MANAGER_APP_FLAG_PINNED |
-                                 APP_MANAGER_APP_FLAG_HIDDEN;
+                                 APP_MANAGER_APP_FLAG_HIDDEN |
+                                 APP_MANAGER_APP_FLAG_TRANSIENT_ROOT;
     size_t control_card_count = 0U;
     for (size_t i = 0; i < app_count; ++i)
     {

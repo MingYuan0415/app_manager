@@ -137,7 +137,7 @@ esp_err_t   app_manager_get_recent_tasks(app_manager_recent_task_t *tasks,
 /**
  * @brief Copy the retained Page stack of one running application.
  *
- * Page IDs are ordered from root to current and include retained background
+ * Page IDs are ordered from stack bottom to current and include retained background
  * Pages, not only the current route. The call is intended for diagnostics and
  * acceptance; it must not be used to infer that a committed navigation failed.
  *
