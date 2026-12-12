@@ -578,6 +578,13 @@ bool app_manager_charging_handle_key(app_manager_key_t key,
         return false;
     }
 
+    /* An interrupted press ends with UP and no CLICK. Each new DOWN
+     * must evaluate the current surface, even if that CLICK was pending. */
+    if (event == APP_MANAGER_KEY_EVENT_DOWN)
+    {
+        atomic_store_explicit(&s_charging.key_owned[index], false, memory_order_release);
+        atomic_store_explicit(&s_charging.key_long[index], false, memory_order_release);
+    }
     bool owned = atomic_load_explicit(&s_charging.key_owned[index],
                                       memory_order_acquire);
     if (!owned)
@@ -607,12 +614,6 @@ bool app_manager_charging_handle_key(app_manager_key_t key,
         return true;
     }
 
-    if (event == APP_MANAGER_KEY_EVENT_DOWN)
-    {
-        atomic_store_explicit(&s_charging.key_long[index], false,
-                              memory_order_release);
-        return true;
-    }
     if (event == APP_MANAGER_KEY_EVENT_LONG_PRESS)
     {
         atomic_store_explicit(&s_charging.key_long[index], true,
