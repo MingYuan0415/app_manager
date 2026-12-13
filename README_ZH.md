@@ -89,7 +89,7 @@ UI pause/resume，不直接修改 nav model 或页面对象。
 构建生成的只读图片由 Apps/App Theme manifest 聚合，装配层使用
 `app_manager_image_resource_config_t` 将产品语义 ID 映射
 到 mmap asset index。App descriptor 使用 `uint32_t icon_id` 绑定应用图标，最近任务快照
-复制该 ID，任务切换器以 56 px 圆形图标底衬内嵌 52 px 图像显示，资源缺失或 ID 为零时
+复制该 ID，任务切换器直接在任务行内显示 52 px 图像，资源缺失或 ID 为零时
 回退 LVGL symbol。初始化时 App Manager 在 PSRAM 创建小型描述符表，并校验 LVGL 9
 BIN magic、`RGB565A8`、尺寸、偶数 stride、独立 A8 平面长度及重复语义 ID；像素 payload
 始终直接指向 `res` 分区的 mmap Flash 地址。`app_manager_get_image()` 返回的描述符持续到
@@ -685,31 +685,30 @@ HOME 序列只负责唤醒，不参与消歧；长按、POWER 关屏、standby �
 App 或 Page：它在 LVGL Sys Layer 创建全屏表面，打开时原前台 App 保持运行且不收到
 PAUSE/UNMOUNT，触摸由切换器完全接管——全屏 root 保持 CLICKABLE，被覆盖页面收不到
 任何触摸。打开经 `app_manager_lifecycle_recent_tasks_call()` 复制 MRU 任务列表（含
-当前任务与 `cleanup_pending` 状态），构建纵向滚动任务栈：每行按内容自适应（最小
-74 px），56 px 圆形图标底衬内嵌 52 px 图像，应用名使用 HEAD 角色，状态行使用 SMALL
-角色（前台运行 / 后台运行 / 清理待重试），每行右侧附 52 px 独立关闭按钮；当前
-行使用 2 px accent 描边和 accent 色调图标底衬。头部显示任务数量与
-“清除”按钮；首次点按进入“确认清除”状态并保持 3 s，期间点按其他位置、HOME 或超时
-都会取消。表面底部显示内部 RAM 与 PSRAM 的 used/total 文本与使用条（≥85% 使用
-warning 角色），打开/重建时刷新并每 1 s 刷新一次；内部 RAM 的 total 扣除配置的
-DMA/internal reserve pool（该 region 在 `heap_caps_get_total_size()` 中会被重复
-计入），free 直接使用 `heap_caps_get_free_size()` 的实际空闲值。打开时表面
-140 ms 淡入。点击
-后台行经普通 RUN 恢复（导航 gateway 在执行前自动隐藏切换器）；点击当前行、空白
-背景或 HOME 关闭切换器。“关闭”经行右侧 52 px 按钮或在该行上向左滑动达到
-64 px 提交 `EXIT`，并原地刷新列表。CLICKED 抑制：未形成滚动的拖拽在位移超过
-10 px 时于松手吞掉点击，行与关闭按钮同样抑制；纵向列表是唯一滚动所有者，所有行
-能放下时禁用滚动。点击动作在事件时刻捕获 `app_id` 与列表 generation 再经
-`lv_async_call` 执行，覆盖激活、关闭按钮和左滑关闭，同帧内的列表重建不会让延迟
-动作命中错误任务。切换失败时切换器重新打开并在对应行显示“切换失败”。列表重建
-（关闭完成、淘汰、清除失败重试、重新打开）回到列表顶部。“全部清除”经复合系统命令
-`CLEAR_ALL` 先切换 Home，再在同一个 gateway 命令内销毁全部非 pinned/hidden 任务
-（含打开前的前台任务），完成后关闭切换器。普通导航在执行前同步隐藏切换器；切换器
-自己发起的 `EXIT` 通过命令级 `keep_switcher_alive` 标记保持可见并显示 busy 外壳，
-完成或失败后原地重建。screen suspend 先禁用触摸并挂起边缘返回，暂停 Page，再取消指针
-序列、清空任务行与 busy 外壳并隐藏表面（root 骨架保留）；resume 后保持关闭。直接关闭
-（背景、当前行或边缘返回）不会隐藏控制中心捕获带，下一次拉取仍然可用。
-deinit 删除切换器和 presentation Sys Layer 对象。
+当前任务与 `cleanup_pending` 状态）并立即显示。标题栏和内存栏固定，只有实测内容
+超出可用空间时，列表才允许纵向滚动。应用名可换行，默认使用 HEAD，四项及以上改用
+BODY 并收紧间距。每行显示 52 px 图标、SMALL 状态文字（“前台运行”、“后台运行”
+或“清理待重试”）和独立的 52 px 关闭按钮。当前行使用强调色底衬和描边。应用目录已
+注册时，空列表提供“全部应用”入口。
+
+- 点按后台任务经 `RUN` 恢复。普通导航在执行前隐藏切换器，切换失败时重新打开并显示
+  “切换失败”。返回按钮、当前任务行、空白背景、HOME 和边缘返回都能关闭切换器。
+  直接关闭不影响下一次下拉控制中心。
+- 拖动超过 10 px 后不再触发点击。任务行向左横滑至少 64 px 显示“松开关闭”，滑回可
+  取消。此时松手或点按关闭按钮即提交带有 `keep_switcher_alive` 的 `EXIT`。列表按
+  原滚动位置重建，失败时显示“关闭失败”。
+- 点按“清除”后，标题栏显示任务数量、“取消”和“确认清除”，有效期为 3 s。点按其他
+  位置取消确认。`CLEAR_ALL` 在同一条网关命令中切换到 Home 并停止符合条件的任务。
+  成功时关闭切换器，失败时显示“清除失败”及剩余任务。
+
+UI 定时器保存单次操作和稳定的 App ID，等输入分发结束后执行。隐藏或重建列表会取消
+未执行的操作。关闭和清除期间，忙碌遮罩拦截后续点击。熄屏时隐藏切换器并释放任务行，
+重新打开时从顶部显示。deinit 释放定时器和常驻的 Sys Layer 对象树。
+
+底栏显示内部 RAM 和可用 PSRAM 的已用量、总量及使用条，在列表重建时和可见期间每秒
+刷新。使用率达到 85% 时使用条改用警告色。启用 PSRAM 时 `heap_caps_get_total_size()`
+重复计算内部 DMA 预留区，因此仅从内部总量扣除该区域。空闲量直接取自
+`heap_caps_get_free_size()`。
 
 最近任务数据由 `app_manager_get_recent_tasks()` 提供：按 MRU 顺序返回最多
 `APP_MANAGER_MAX_RECENT_TASKS` 个非 pinned、非 hidden 的驻留 App，每项包含静态
