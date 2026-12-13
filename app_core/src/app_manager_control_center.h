@@ -38,7 +38,7 @@ esp_err_t app_manager_control_center_deinit(void);
  * @brief Open the control center, or close it when already visible.
  * @return ESP_OK when the surface reached the intended state.
  * @note Call only from the LVGL worker through a navigation system command.
- * @note The surface slides in over 180 ms; a visible surface closes with the
+ * @note The surface slides in over 140 ms; a visible surface closes with the
  *       reverse transition, and a surface still sliding out re-opens instead.
  */
 esp_err_t app_manager_control_center_show(void);

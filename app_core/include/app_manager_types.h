@@ -456,6 +456,8 @@ typedef struct app_manager_control_center_ops
      *  and queues the store. NULL falls back to set_volume at release time
      *  without persisting. */
     esp_err_t (*set_volume_persisted)(uint8_t percent);
+    esp_err_t (*get_mute)(bool *muted); /**< Read speaker mute independently of volume. */
+    esp_err_t (*set_mute)(bool muted); /**< Change speaker mute without changing the level. */
 } app_manager_control_center_ops_t;
 
 /* ── UI dispatcher function type (returns ESP_ERR_NO_MEM when the mailbox is full) ── */

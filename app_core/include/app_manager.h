@@ -180,7 +180,7 @@ bool app_manager_back_gesture_is_enabled(void);
  * @return ESP_OK when the surface reached the intended state, otherwise an
  *         ESP-IDF error.
  * @note Call only from the LVGL worker.
- * @note The surface slides in over 180 ms; closing an open surface plays the
+ * @note The surface slides in over 140 ms; closing an open surface plays the
  *       reverse transition.
  */
 esp_err_t app_manager_control_center_show(void);

@@ -63,7 +63,7 @@ local refactor:
 | `app_core/src/app_manager_lvgl_adapter.c` | LVGL, display, touch, font, resource and suspend/resume transactions |
 | `app_core/src/app_manager_task_switcher.c` | Sys Layer system task switcher: vertical task stack, per-row close (button or swipe left), confirmed clear all, device memory overview and lifecycle cooperation |
 | `app_core/src/app_manager_charging.c` | Sys Layer charging surface: power-snapshot edge latch, percentage refresh, complete physical-key ownership and screen-suspend handling |
-| `app_core/src/app_manager_control_center.c` | Sys Layer control center: time/date header, brightness and volume capsules, radio tiles, action row and App card section |
+| `app_core/src/app_manager_control_center.c` | Sys Layer control center: clock, radios, level sliders, mute and power actions, App cards and bottom handle |
 | `app_core/src/app_manager_pm*.c` | app-control, input merging, display PM and system standby cooperation |
 | `app_core/linker.lf` | retains the single App descriptor link section |
 | `app_core/tests/host/` | model, registry, gateway, lifecycle, mailbox, control, PM and adapter tests |
@@ -541,76 +541,42 @@ markers directly.
 
 ### 7.3 Control Center
 
-The control center is a system-level interface of the app-manager
-(`app_manager_control_center.c`) and belongs to no App or Page. It creates a top
-capture band on the LVGL Sys Layer (height 40 px; reserving 76 px at each top
-corner for page header controls and actions). The capture band is invisible and
-its height is the only capture region — a press must land inside the band to
-take over the gesture, so 40 px is chosen to cover a finger resting on the
-screen border; the corner reserves keep the band from preempting page back,
-menu, and action buttons. A downward swipe of more than 48 px from the top of any stable page
-opens it; while the surface is open the capture band is disabled, and tapping
-the top or side margin, edge-back, ordinary navigation or a single click
-on HOME all close it.
+The control center belongs to the LVGL Sys Layer, not an App or Page. A pull
+of at least 48 px from the invisible 52 px top band opens it on a stable page.
+The band reserves 76 px at each corner for page controls. Tapping a top or side
+margin, edge-back, navigation and a single HOME click close the surface.
 
-Transition: when opening, the card slides in from above the screen to its final
-position and the scrim fades from fully transparent to `CC_SCRIM_OPA` in step;
-closing by tapping a margin plays the reverse. Both are 180 ms and are driven by the same progress animation for card offset
-and scrim opacity, so they never drift apart. The surface counts
-as invisible as soon as the exit starts (`is_visible()` returns false and the
-capture band stays disabled), and the objects are hidden and the capture band
-restored only after the animation ends, so a retracting swipe cannot pull it up
-again. Screen off, standby, navigation begin, policy disable, `hide()` and
-deinit use an instant hide and cancel the running animation without blocking the
-transition. During the transition a full-screen shield above the panel rejects
-input; the child tiles, level capsules, App card hosts, and action buttons stay
-enabled but cannot receive input.
+The opaque sheet moves vertically while the scrim fades on the same 140 ms
+timeline. A full-screen shield blocks child input until the transition settles.
+Exit clears public visibility immediately but keeps the band disabled until
+the sheet is hidden. Screen off, standby, navigation, policy disable, `hide()`
+and deinit cancel motion and hide immediately. The first open builds the
+controls after the adapter is ready to resolve images.
 
-Surface content: the panel is the single vertical scroll owner. A passive,
-content-sized page keeps the time/date header, two identical 68 px level
-capsules for brightness and speaker volume, the radio-tile row, the
-screen-off/standby action row, and finally the App-card section in one flow.
-The action row stays with the system controls and scrolls ahead of App-owned
-content. The App-card section starts with a divider
-and is hidden when no card is active, while the cards remain the final section
-in the page. Both level capsules use the same builder, glyph size, 44 px capsule track
-and fixed-width HEAD value label, and both expose a 0–100 % scale; the
-brightness bridge maps that scale onto the panel's 16..255 hardware range in
-one place, so neither row is the odd one out. The fill edge is the handle: the
-LVGL knob stays as hit geometry but is transparent, which keeps the capsule one
-continuous phone-style control. Brightness previews through the temporary
-setter while dragging and persists once on release. Speaker volume applies as
-the knob moves, the level is re-read from the service on every 1 s poll (which
-also greys the row while the bridge reports no audio path), and the value label
-tracks every step while the codec write is rate-limited to
-`CC_VOLUME_APPLY_MS` (60 ms) and always forced on release, so a drag costs one
-serialized codec transfer per window instead of one per pixel; a level the
-service refuses is not retried on release, and the poll restores the row from
-the service. Nothing in that throttled path persists: the settle commits once
-per drag through `set_volume_persisted`, which applies the level and queues the
-one-byte NVS write on the chore worker, so the LVGL worker never executes a
-flash write; brightness likewise keeps its NVS write on release. A settle that
-lands on the already-stored level sends nothing, and a refused level is never
-stored.
-Wi-Fi and Bluetooth tiles keep the circular icon base and the shared tri-state
-color — off `INK_SOFT` / enabled but not connected `AMBER` / connected `MINT` —
-and the base uses the corresponding tint. The opaque sheet covers the entire
-display. Its scroll viewport is inset 8 px at the top and sides and ends above
-a 48 px bottom gesture area. Missing bridges only remove their rows from the page.
-Gestures over the header, controls, actions and cards propagate through the
-passive page to the panel's one vertical scroller. The system shortcuts and
-power actions remain first, and active App cards follow them in
-`launcher_order` as the final section.
-The bottom gesture area has a centered grip and moves with the sheet:
-dragging it upward moves the whole surface with the finger, releasing before 48 px
-rebounds, and releasing after 48 px closes with the normal exit animation. When
-the page has reached its hard bottom, a new upward swipe of at least 48 px also
-closes the surface; the gesture that merely scrolls the page to the bottom does
-not close it. The surface is built lazily:
-`app_manager_get_image()` is usable only after `app_manager_init()` reaches
-READY, so the icon nodes are created on the first `show`; the first open has to
-build the objects and decode the icons and its entrance animation may start a
-frame or two late, while later opens have no such cost.
+The clock and date, Wi-Fi and Bluetooth tiles, brightness and volume sliders,
+and mute, screen-off and supported standby actions fit on one screen. Without
+valid time the header reads "控制中心" and "时间未同步". Radio tiles show
+their state in text; a connected Wi-Fi tile can abbreviate the SSID. An
+unavailable radio or a changing Bluetooth policy disables the corresponding
+tile. Missing read/write pairs omit the corresponding control.
+
+Both sliders show 0–100% above the track. Brightness maps onto 16..255,
+previews temporarily, and commits on release. The one-second refresh leaves
+the released value alone for one poll interval while the PM worker commits.
+Volume previews are limited to one codec request per 60 ms. Release applies
+and persists the final level once, unless that level was refused or was
+already stored during this open. In the latter case only the codec needs
+restoring if a preview moved it. An unavailable audio path disables volume
+and mute. The optional `get_mute` and `set_mute` pair controls the speaker
+independently without changing or persisting the volume.
+
+Only mounted App cards enable vertical scrolling. The panel is the sole scroll
+owner; cards follow the controls. The 52 px bottom handle shows the mounted
+card count at the top. Tap to jump to the cards, tap again to return to the
+controls, or tap with no cards to close. An upward handle drag follows the
+finger and closes at 48 px; a shorter drag rebounds. A fresh upward swipe
+starting at the end of the page also closes it. Reaching the end while
+scrolling or adjusting a slider does not dismiss the surface.
 
 App cards: an App may optionally bind a static
 `app_manager_control_center_card_ops_t` through
