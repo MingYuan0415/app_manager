@@ -175,6 +175,9 @@ esp_err_t app_manager_back_gesture_set_enabled(bool enabled);
  */
 bool app_manager_back_gesture_is_enabled(void);
 
+/** @brief Height in pixels reserved for the control-center pull gesture. */
+#define APP_MANAGER_CONTROL_CENTER_BAND_HEIGHT 52
+
 /**
  * @brief Open or close the system control-center surface.
  * @return ESP_OK when the surface reached the intended state, otherwise an
@@ -307,6 +310,24 @@ esp_err_t app_manager_screen_set_brightness_temp(uint8_t brightness);
  * @return Current persisted normal brightness.
  */
 uint8_t   app_manager_screen_get_brightness(void);
+
+/** @brief Lowest usable panel level when adjusting screen brightness. */
+#define APP_MANAGER_SCREEN_BRIGHTNESS_MIN 16
+
+/**
+ * @brief Map the usable panel range to the shared brightness scale.
+ * @param raw is the hardware brightness level.
+ * @return Brightness in percent, with the safe floor reported as zero.
+ */
+static inline uint8_t app_manager_screen_brightness_percent(uint8_t raw)
+{
+    if (raw <= APP_MANAGER_SCREEN_BRIGHTNESS_MIN)
+    {
+        return 0U;
+    }
+    const uint32_t span = UINT8_MAX - APP_MANAGER_SCREEN_BRIGHTNESS_MIN;
+    return (uint8_t)(((raw - APP_MANAGER_SCREEN_BRIGHTNESS_MIN) * 100U + span / 2U) / span);
+}
 
 /**
  * @brief Delete every App Manager setting persisted in NVS.

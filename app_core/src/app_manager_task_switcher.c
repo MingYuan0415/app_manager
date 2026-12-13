@@ -309,6 +309,7 @@ static void _switcher_add_row(size_t index, bool compact)
     switcher_row_t *row = &s_switcher.rows[index];
     row->task = task;
     lv_obj_t *button = _switcher_button(s_switcher.list, LV_PCT(100), row);
+    lv_obj_set_press_lock(button, true);
     lv_obj_set_height(button, LV_SIZE_CONTENT);
     lv_obj_set_style_radius(button, 20, 0);
     lv_obj_set_style_pad_hor(button, 12, 0);
@@ -578,23 +579,15 @@ static void _switcher_track(lv_obj_t *target, switcher_row_t *row, lv_event_code
     {
         press->vertical = true;
     }
-    if (code == LV_EVENT_PRESSING && left > TS_DRAG_SLOP && !press->vertical)
-    {
-        lv_obj_set_press_lock(target, true);
-    }
     const bool swipe = !press->vertical && left >= TS_SWIPE_CLOSE && code != LV_EVENT_PRESS_LOST;
     if (press->swipe != swipe)
     {
         press->swipe = swipe;
         _switcher_status(row, swipe ? "松开关闭" : NULL);
     }
-    if (code != LV_EVENT_PRESSING)
+    if (code == LV_EVENT_RELEASED && swipe)
     {
-        lv_obj_set_press_lock(target, false);
-        if (swipe)
-        {
-            _switcher_queue(TS_CLOSING, row->task->app_id);
-        }
+        _switcher_queue(TS_CLOSING, row->task->app_id);
     }
 }
 

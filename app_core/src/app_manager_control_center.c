@@ -24,12 +24,6 @@
 #include <stdint.h>
 #include <string.h>
 
-/* The band is invisible: its height *is* the grab affordance, and a press must
- * start inside it. 20 px was about half a fingertip, so pulls beginning on the
- * bezel missed the band and scrolled the page instead. Keep both top corners
- * clear of the band so page back/menu controls and top-right page actions
- * receive their full hit area. */
-#define CC_BAND_HEIGHT            52
 /* A 52 px page control plus margin on either side. Keep in sync with the page
  * header/action controls in layers/apps/common/src/app_ui.c. */
 #define CC_BAND_CONTROL_RESERVE_PX 76
@@ -47,9 +41,6 @@
 #define CC_VALUE_LABEL_W     80
 #define CC_POLL_MS           1000U
 #define CC_CARD_MOUNT_RETRY_LIMIT 3U
-/* The panel never goes fully dark: 16 is the safe brightness floor the old
- * raw 16..255 slider encoded. The UI now exposes 0..100 % like the speaker. */
-#define CC_BRIGHTNESS_FLOOR  16
 /* Applying the speaker level is a synchronous codec control transfer (one I2C
  * register write, ~0.3 ms at the 100 kHz bus the codec opens with) taken under
  * the audio service lock, so a drag that crosses 100 steps would otherwise hold
@@ -602,20 +593,6 @@ static void _cc_standby_event(lv_event_t *event)
     }
 }
 
-/* The usable panel range is CC_BRIGHTNESS_FLOOR..255, so 0 % is the safe
- * floor and 100 % is full output; mapping over the usable span keeps a
- * release-and-reopen round trip stable instead of showing 6 % at the floor. */
-static uint8_t _cc_brightness_percent(uint8_t raw)
-{
-    if (raw <= CC_BRIGHTNESS_FLOOR)
-    {
-        return 0U;
-    }
-    const uint32_t span = 255U - CC_BRIGHTNESS_FLOOR;
-    return (uint8_t)(((uint32_t)(raw - CC_BRIGHTNESS_FLOOR) * 100U +
-                      span / 2U) / span);
-}
-
 static uint8_t _cc_brightness_raw(int32_t percent)
 {
     if (percent < 0)
@@ -626,8 +603,8 @@ static uint8_t _cc_brightness_raw(int32_t percent)
     {
         percent = 100;
     }
-    const int32_t span = 255 - CC_BRIGHTNESS_FLOOR;
-    return (uint8_t)(CC_BRIGHTNESS_FLOOR + (percent * span + 50) / 100);
+    const int32_t span = UINT8_MAX - APP_MANAGER_SCREEN_BRIGHTNESS_MIN;
+    return (uint8_t)(APP_MANAGER_SCREEN_BRIGHTNESS_MIN + (percent * span + 50) / 100);
 }
 
 static void _cc_set_text(lv_obj_t *label, const char *text)
@@ -799,7 +776,7 @@ static void _cc_refresh_brightness(void)
         return;
     }
     const uint8_t raw = app_manager_screen_get_brightness();
-    const int32_t percent = (int32_t)_cc_brightness_percent(raw);
+    const int32_t percent = app_manager_screen_brightness_percent(raw);
     if (lv_slider_get_value(s_cc.brightness_slider) != percent ||
             lv_label_get_text(s_cc.brightness_label)[0] == '\0')
     {
@@ -1317,6 +1294,16 @@ static void _cc_build_radios(lv_obj_t *page)
     }
 }
 
+static void _cc_track_input(lv_event_t *event)
+{
+    const lv_event_code_t code = lv_event_get_code(event);
+    if ((code == LV_EVENT_PRESSING || code == LV_EVENT_PRESS_LOST || code == LV_EVENT_RELEASED) &&
+            !lv_obj_has_state(lv_event_get_target_obj(event), LV_STATE_PRESSED))
+    {
+        lv_event_stop_processing(event);
+    }
+}
+
 static lv_obj_t *_cc_track(lv_obj_t *parent, uint32_t accent, lv_event_cb_t callback)
 {
     lv_obj_t *slider = lv_slider_create(parent);
@@ -1339,6 +1326,7 @@ static lv_obj_t *_cc_track(lv_obj_t *parent, uint32_t accent, lv_event_cb_t call
     lv_obj_set_style_border_width(slider, 3, LV_PART_KNOB);
     lv_obj_set_style_bg_color(slider, lv_color_hex(APP_THEME_COLOR_INK_FAINT),
                               LV_PART_INDICATOR | LV_STATE_DISABLED);
+    lv_obj_add_event_cb(slider, _cc_track_input, LV_EVENT_ALL | LV_EVENT_PREPROCESS, NULL);
     lv_obj_add_event_cb(slider, callback, LV_EVENT_VALUE_CHANGED, NULL);
     lv_obj_add_event_cb(slider, callback, LV_EVENT_RELEASED, NULL);
     lv_obj_add_event_cb(slider, callback, LV_EVENT_PRESS_LOST, NULL);
@@ -1643,7 +1631,7 @@ static lv_obj_t *_cc_create_band(lv_obj_t *system_layer)
         return NULL;
     }
     lv_obj_set_pos(band, left_inset, 0);
-    lv_obj_set_size(band, band_width, CC_BAND_HEIGHT);
+    lv_obj_set_size(band, band_width, APP_MANAGER_CONTROL_CENTER_BAND_HEIGHT);
     lv_obj_set_press_lock(band, true);
     lv_obj_set_ignore_layout(band, true);
     lv_obj_set_floating(band, true);
