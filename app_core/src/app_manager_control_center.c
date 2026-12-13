@@ -70,6 +70,13 @@ typedef enum
     CC_STATE_LEAVING
 } cc_state_t;
 
+typedef enum
+{
+    CC_BAND_IDLE = 0,
+    CC_BAND_TRACKING,
+    CC_BAND_ARMED
+} cc_band_state_t;
+
 typedef struct cc_radio
 {
     lv_obj_t *button;
@@ -105,7 +112,7 @@ typedef struct app_manager_control_center
     int32_t width;
     int32_t height;
     int32_t press_y;
-    bool band_armed;
+    cc_band_state_t band_state;
     lv_indev_t *touch;
     app_manager_control_center_ops_t ops;
     lv_obj_t *band;
@@ -926,7 +933,7 @@ static void _cc_radio_event(lv_event_t *event)
     {
         radio->long_press_fired = false;
     }
-    else if (code == LV_EVENT_LONG_PRESSED)
+    else if (code == LV_EVENT_LONG_PRESSED && lv_obj_has_state(radio->button, LV_STATE_PRESSED))
     {
         radio->long_press_fired = true;
         _cc_open_settings(radio == &s_cc.wifi ? APP_MANAGER_ID_SETTINGS_WIFI :
@@ -953,7 +960,8 @@ static void _cc_radio_event(lv_event_t *event)
 static void _cc_row_long_press(lv_event_t *event)
 {
     if (s_cc.state == CC_STATE_VISIBLE && lv_event_get_target(event) ==
-            lv_event_get_current_target(event))
+            lv_event_get_current_target(event) &&
+            lv_obj_has_state(lv_event_get_target_obj(event), LV_STATE_PRESSED))
     {
         _cc_open_settings(lv_event_get_user_data(event));
     }
@@ -1555,6 +1563,10 @@ static void _cc_refresh_band(void)
         return;
     }
     const bool ready = _cc_band_ready();
+    if (!ready)
+    {
+        s_cc.band_state = CC_BAND_IDLE;
+    }
     lv_obj_set_hidden(s_cc.band, !ready);
     lv_obj_set_clickable(s_cc.band, ready);
 }
@@ -1567,35 +1579,34 @@ static void _cc_band_event(lv_event_t *event)
     {
         if (!_cc_band_accepting_input())
         {
-            s_cc.band_armed = false;
+            s_cc.band_state = CC_BAND_IDLE;
             return;
         }
         lv_point_t point;
         lv_indev_get_point(indev, &point);
         s_cc.press_y = point.y;
-        s_cc.band_armed = false;
+        s_cc.band_state = CC_BAND_TRACKING;
     }
-    else if (code == LV_EVENT_PRESSING)
+    else if (code == LV_EVENT_PRESSING && s_cc.band_state != CC_BAND_IDLE)
     {
         lv_point_t point;
         lv_indev_get_point(indev, &point);
-        s_cc.band_armed = (point.y - s_cc.press_y) >= CC_BAND_TRIGGER_PX;
+        s_cc.band_state = point.y - s_cc.press_y >= CC_BAND_TRIGGER_PX ?
+                          CC_BAND_ARMED : CC_BAND_TRACKING;
     }
     else if (code == LV_EVENT_RELEASED)
     {
-        if (s_cc.band_armed)
+        const bool armed = s_cc.band_state == CC_BAND_ARMED;
+        s_cc.band_state = CC_BAND_IDLE;
+        if (armed && _cc_band_accepting_input())
         {
-            s_cc.band_armed = false;
-            if (_cc_band_accepting_input())
-            {
-                (void)app_manager_navigation_submit_system_op(
-                    APP_MANAGER_NAV_SYSTEM_CONTROL_CENTER_SHOW, NULL, NULL);
-            }
+            (void)app_manager_navigation_submit_system_op(
+                APP_MANAGER_NAV_SYSTEM_CONTROL_CENTER_SHOW, NULL, NULL);
         }
     }
     else if (code == LV_EVENT_PRESS_LOST || code == LV_EVENT_INDEV_RESET)
     {
-        s_cc.band_armed = false;
+        s_cc.band_state = CC_BAND_IDLE;
     }
 }
 
@@ -1808,7 +1819,7 @@ void app_manager_control_center_navigation_begin(void)
     {
         return;
     }
-    s_cc.band_armed = false;
+    s_cc.band_state = CC_BAND_IDLE;
     _cc_close_now();
 }
 
