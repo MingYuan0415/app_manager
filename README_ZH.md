@@ -256,7 +256,8 @@ overlay，再释放缓冲。分配失败只影响当次转场。
 
 对有效的非 `NONE` 转场，后端先采集 source 与 target，再将两张 Image 放入 target Screen
 的全屏不透明 child overlay 并只动画 Image；target 因而在动画开始后保持 active，而其 live
-对象树被 overlay 覆盖。动画完成时先删除 overlay，随后才交付既有 lifecycle completion，
+对象树被 overlay 覆盖。两张 Image 共同覆盖整个 overlay，因此 overlay 保留不透明遮挡判定，
+跳过自身的背景填充。动画完成时先删除 overlay，随后才交付既有 lifecycle completion，
 避免 source 清理时仍有 Image 引用快照。显式关闭功能或快照资源/采集/对象/动画失败时，自动回退
 `lv_screen_load_anim()` 原生路径。原生调用仍使用 `auto_del=false`，Screen 的最终删除继续由
 lifecycle 决定。非空 Page Screen 必须至少有一个覆盖全屏的不透明直接 child，整个对象树也
@@ -806,11 +807,12 @@ POWER、HOME、touch 和 system wake 通过 generation/pending 状态合并。st
 resume_commit`。面板显示和物理触摸只在完整恢复帧提交后启用，避免旧帧、触摸穿透和
 DMA 未完成。
 
-ESP32-S3 非 TE 显示路径的三个容量参数承担不同职责：App Manager 默认使用两块 44 行
-PSRAM 绘制缓冲（共 64,768 B）。BSP 请求每次 SPI 传输 5 行（3,680 B），队列深度为 2。
+ESP32-S3 非 TE 显示路径的三个容量参数承担不同职责：App Manager 默认使用两块 33 行
+PSRAM 绘制缓冲（共 48,576 B）。BSP 请求每次 SPI 传输 5 行（3,680 B），队列深度为 2。
 IDF 6.1 将事务上限向上取整到 4,092 B，内部 DMA 中转缓冲同时最多容纳 8,184 B
 像素数据，不含分配器开销。软件绘制支持 `RGB565_SWAPPED` 时，S3 固件直接按面板字节序
-绘制，适配器跳过整条缓冲的字节交换。快照仍使用原生 RGB565。P4 和模拟器保留原生
+绘制，适配器跳过整条缓冲的字节交换。不透明快照在动画前原地转换一次字节序，FADE 的
+目标快照保留原生 RGB565 供混合使用。P4 和模拟器保留原生
 RGB565 绘制缓冲。S3 不启用 PSRAM 直 DMA，也不依赖周期性 SPI fence。
 
 `CONFIG_APP_MANAGER_DISPLAY_DIAGNOSTICS` 仅用于开发验收。启用后，低优先级 PSRAM 栈

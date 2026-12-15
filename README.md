@@ -311,6 +311,8 @@ For a valid non-`NONE` transition the backend first captures the source and the
 target, then places both Images into a full-screen opaque child overlay on the
 target Screen and animates only the Images; the target therefore stays active
 once the animation starts while its live object tree is covered by the overlay.
+The two Images cover the entire overlay together, so the overlay retains its
+opaque cover check but skips its own background fill.
 When the animation completes, the overlay is deleted first and only then is the
 existing lifecycle completion delivered, so source cleanup never runs while an
 Image still references a snapshot. Disabling snapshot animation or encountering
@@ -1037,13 +1039,14 @@ only after the complete restore frame has been committed, avoiding stale frames,
 touch pass-through and incomplete DMA.
 
 On the ESP32-S3 non-TE display path three capacity parameters play different
-roles: App Manager defaults to two 44-row PSRAM draw buffers (64,768 B total).
+roles: App Manager defaults to two 33-row PSRAM draw buffers (48,576 B total).
 BSP requests 5 rows (3,680 B) per SPI transaction at queue depth 2. IDF 6.1
 rounds the transaction limit to 4,092 B, so up to 8,184 B of pixel data can
 occupy internal DMA bounce buffers at once, excluding allocator overhead.
 With software support for `RGB565_SWAPPED`, S3 firmware draws in panel byte
-order so the adapter skips its full-strip byte swap. Snapshots retain native
-RGB565. P4 and the simulator keep native RGB565 draw buffers. The S3 path
+order so the adapter skips its full-strip byte swap. Opaque snapshots convert
+to panel order in place once before animation. The FADE target stays in native
+RGB565 for blending. P4 and the simulator keep native RGB565 draw buffers. The S3 path
 enables no PSRAM direct DMA and depends on no periodic SPI fence.
 
 `CONFIG_APP_MANAGER_DISPLAY_DIAGNOSTICS` is for development acceptance only.

@@ -353,6 +353,22 @@ static void _presentation_snapshot_animation_completed(lv_anim_t *animation)
     _presentation_schedule_completion(generation);
 }
 
+static void _presentation_snapshot_prepare_images(app_manager_transition_effect_t effect)
+{
+    if (lv_display_get_color_format(s_presentation.display) != LV_COLOR_FORMAT_RGB565_SWAPPED)
+    {
+        return;
+    }
+
+    const size_t opaque_count = effect == APP_MANAGER_TRANSITION_FADE ? 1U : 2U;
+    for (size_t index = 0; index < opaque_count; ++index)
+    {
+        lv_draw_buf_t *buffer = &s_presentation.snapshot_draw_buffers[index];
+        lv_draw_rgb565_swap(buffer->data, buffer->header.stride * buffer->header.h / 2U);
+        buffer->header.cf = LV_COLOR_FORMAT_RGB565_SWAPPED;
+    }
+}
+
 static esp_err_t _presentation_start_snapshot(
     app_manager_transition_effect_t effect, uint32_t duration_ms,
     uint32_t generation)
@@ -390,6 +406,7 @@ static esp_err_t _presentation_start_snapshot(
         goto fallback;
     }
 
+    _presentation_snapshot_prepare_images(effect);
     overlay = lv_obj_create(s_presentation.to_screen);
     if (overlay == NULL)
     {
@@ -402,6 +419,8 @@ static esp_err_t _presentation_start_snapshot(
     lv_obj_set_style_opa(overlay, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(overlay, 0, 0);
     lv_obj_set_style_radius(overlay, 0, 0);
+    lv_obj_add_event_cb(overlay, lv_event_stop_processing,
+                        LV_EVENT_DRAW_MAIN | LV_EVENT_PREPROCESS, NULL);
     lv_obj_set_pos(overlay, 0, 0);
     lv_obj_set_size(overlay, (int32_t)s_presentation.snapshot_width,
                     (int32_t)s_presentation.snapshot_height);
