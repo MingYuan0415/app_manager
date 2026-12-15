@@ -367,7 +367,10 @@ static void _presentation_snapshot_progress_cb(void *variable,
 
     lv_obj_set_pos(s_presentation.snapshot_from_image, from_x, from_y);
     lv_obj_set_pos(s_presentation.snapshot_to_image, to_x, to_y);
-    lv_obj_set_style_opa(s_presentation.snapshot_to_image, to_opa, 0);
+    if (s_presentation.snapshot_effect == APP_MANAGER_TRANSITION_FADE || progress == 0)
+    {
+        lv_obj_set_style_opa(s_presentation.snapshot_to_image, to_opa, 0);
+    }
     if (s_presentation.snapshot_overlay != NULL &&
             lv_obj_is_valid(s_presentation.snapshot_overlay))
     {

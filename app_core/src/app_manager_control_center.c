@@ -49,14 +49,10 @@
  * Nothing in this path persists: storage is written once per drag through
  * set_volume_persisted, matching how brightness keeps its NVS write on release. */
 #define CC_VOLUME_APPLY_MS   60U
-#define CC_SCRIM_OPA         225
 #define CC_CARD_SLOT_MAX     APP_MANAGER_CONTROL_CENTER_CARD_MAX
 #define CC_DISMISS_DRAG_PX   48
 #define CC_BOTTOM_SWIPE_PX   48
 
-/* The surface transition follows the pull direction: the card slides down from
- * above while the scrim fades in. Keep the duration in the same short motion
- * class as the task switcher while leaving each surface's budget independent. */
 #define CC_ANIM_MS           140
 #define CC_ANIM_PROGRESS_MAX 100
 
@@ -82,6 +78,8 @@ typedef struct cc_radio
     lv_obj_t *button;
     lv_obj_t *icon;
     lv_obj_t *label;
+    uint32_t icon_color;
+    uint32_t label_color;
     bool long_press_fired;
 } cc_radio_t;
 
@@ -252,9 +250,6 @@ static void _cc_icon_color(lv_obj_t *icon, uint32_t color)
     lv_obj_set_style_image_recolor_opa(icon, LV_OPA_COVER, 0);
 }
 
-/* One progress value drives both halves of the transition: the card travels
- * between the off-screen start and the screen origin while the scrim crosses
- * the same 0..100 range, so the two never drift apart. */
 static void _cc_anim_apply(int32_t progress)
 {
     if (progress < 0)
@@ -265,17 +260,15 @@ static void _cc_anim_apply(int32_t progress)
     {
         progress = CC_ANIM_PROGRESS_MAX;
     }
+    if (s_cc.progress == progress)
+    {
+        return;
+    }
     s_cc.progress = progress;
     if (s_cc.sheet != NULL)
     {
         lv_obj_set_style_translate_y(s_cc.sheet, s_cc.height *
                                      (progress - CC_ANIM_PROGRESS_MAX) / CC_ANIM_PROGRESS_MAX, 0);
-    }
-    if (s_cc.root != NULL)
-    {
-        lv_obj_set_style_bg_opa(s_cc.root,
-                                (lv_opa_t)(CC_SCRIM_OPA * progress /
-                                           CC_ANIM_PROGRESS_MAX), 0);
     }
 }
 
@@ -887,6 +880,20 @@ static esp_err_t _cc_read_radio(const cc_radio_t *radio, app_manager_radio_state
     return radio == &s_cc.wifi ? s_cc.ops.get_wifi(state, ssid) : s_cc.ops.get_bluetooth(state);
 }
 
+static void _cc_radio_colors(cc_radio_t *radio, uint32_t icon_color, uint32_t label_color)
+{
+    if (radio->icon_color != icon_color)
+    {
+        _cc_icon_color(radio->icon, icon_color);
+        radio->icon_color = icon_color;
+    }
+    if (radio->label_color != label_color)
+    {
+        lv_obj_set_style_text_color(radio->label, lv_color_hex(label_color), 0);
+        radio->label_color = label_color;
+    }
+}
+
 static void _cc_refresh_radio(cc_radio_t *radio)
 {
     if (radio->button == NULL)
@@ -899,8 +906,8 @@ static void _cc_refresh_radio(cc_radio_t *radio)
     if (busy || _cc_read_radio(radio, &state, &ssid) != ESP_OK)
     {
         lv_obj_add_state(radio->button, LV_STATE_DISABLED);
-        _cc_icon_color(radio->icon, busy ? APP_THEME_COLOR_AMBER : APP_THEME_COLOR_INK_SOFT);
-        lv_obj_set_style_text_color(radio->label, lv_color_hex(APP_THEME_COLOR_INK_SOFT), 0);
+        _cc_radio_colors(radio, busy ? APP_THEME_COLOR_AMBER : APP_THEME_COLOR_INK_SOFT,
+                         APP_THEME_COLOR_INK_SOFT);
         _cc_set_text(radio->label, busy ? "切换中" : "不可用");
         return;
     }
@@ -915,9 +922,8 @@ static void _cc_refresh_radio(cc_radio_t *radio)
     {
         description = radio == &s_cc.wifi ? "未连接" : "已开启";
     }
-    _cc_icon_color(radio->icon, enabled ? APP_THEME_COLOR_AZURE : APP_THEME_COLOR_INK_SOFT);
-    lv_obj_set_style_text_color(radio->label, lv_color_hex(state == APP_MANAGER_RADIO_CONNECTED ?
-            APP_THEME_COLOR_AZURE : APP_THEME_COLOR_INK_SOFT), 0);
+    _cc_radio_colors(radio, enabled ? APP_THEME_COLOR_AZURE : APP_THEME_COLOR_INK_SOFT,
+                     state == APP_MANAGER_RADIO_CONNECTED ? APP_THEME_COLOR_AZURE : APP_THEME_COLOR_INK_SOFT);
     _cc_set_text(radio->label, description);
 }
 
@@ -1472,6 +1478,7 @@ static void _cc_build_strip(void)
 static void _cc_build(void)
 {
     s_cc.sheet = lv_obj_create(s_cc.root);
+    s_cc.progress = CC_ANIM_PROGRESS_MAX;
     lv_obj_remove_style_all(s_cc.sheet);
     lv_obj_set_size(s_cc.sheet, s_cc.width, s_cc.height);
     lv_obj_set_style_bg_color(s_cc.sheet, lv_color_hex(APP_THEME_COLOR_VOID), 0);
@@ -1732,8 +1739,7 @@ esp_err_t app_manager_control_center_init(void *display, void *touch)
     lv_obj_set_ignore_layout(s_cc.root, true);
     lv_obj_set_floating(s_cc.root, true);
     lv_obj_set_hidden(s_cc.root, true);
-    lv_obj_set_style_bg_color(s_cc.root, lv_color_hex(APP_THEME_COLOR_SCRIM), 0);
-    lv_obj_set_style_bg_opa(s_cc.root, CC_SCRIM_OPA, 0);
+    lv_obj_set_style_bg_opa(s_cc.root, LV_OPA_TRANSP, 0);
     lv_obj_set_scrollable(s_cc.root, false);
 
     /* Contents are built lazily on first show: app_manager_get_image() only

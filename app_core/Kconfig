@@ -58,6 +58,7 @@ config APP_MANAGER_CONTROL_TASK_STACK
 config APP_MANAGER_LVGL_PARTIAL_BUFFER_HEIGHT
     int "LVGL partial draw buffer height"
     range 1 448
+    default 44 if IDF_TARGET_ESP32S3
     default 60
     help
         Number of RGB565 display rows in each non-TE LVGL draw buffer.

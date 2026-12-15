@@ -546,8 +546,8 @@ of at least 48 px from the invisible 52 px top band opens it on a stable page.
 The band reserves 76 px at each corner for page controls. Tapping a top or side
 margin, edge-back, navigation and a single HOME click close the surface.
 
-The opaque sheet moves vertically while the scrim fades on the same 140 ms
-timeline. A full-screen shield blocks child input until the transition settles.
+The opaque sheet moves vertically over 140 ms without dimming the underlying
+page. A full-screen shield blocks child input until the transition settles.
 Exit clears public visibility immediately but keeps the band disabled until
 the sheet is hidden. Screen off, standby, navigation, policy disable, `hide()`
 and deinit cancel motion and hide immediately. The first open builds the
@@ -1037,10 +1037,10 @@ only after the complete restore frame has been committed, avoiding stale frames,
 touch pass-through and incomplete DMA.
 
 On the ESP32-S3 non-TE display path three capacity parameters play different
-roles: App Manager uses 60-row PSRAM double draw buffers, BSP limits each SPI
-DMA transfer to 5 rows (3,680 B) and the transfer queue depth to 1; LVGL can
-therefore render in larger strips while the internal DMA bounce buffer peaks at
-3,680 B.
+roles: App Manager defaults to two 44-row PSRAM draw buffers (64,768 B total).
+BSP requests 5 rows (3,680 B) per SPI transaction at queue depth 2. IDF 6.1
+rounds the transaction limit to 4,092 B, so up to 8,184 B of pixel data can
+occupy internal DMA bounce buffers at once, excluding allocator overhead.
 That path enables no PSRAM direct DMA and depends on no periodic SPI fence.
 
 `CONFIG_APP_MANAGER_DISPLAY_DIAGNOSTICS` is for development acceptance only.
