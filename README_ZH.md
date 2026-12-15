@@ -249,15 +249,15 @@ ONSTART -> ONMOUNT -> ONRESUME -> ONPAUSE -> ONUNMOUNT -> ONSTOP
 
 presentation 初始化一个永久 neutral Screen。Page 在 MOUNT 前由框架创建独立
 LVGL Screen，在 UNMOUNT 后删除。稳定前台只有一个 Page Screen；后台页面没有
-LVGL 对象。默认 `RGB565` 配置为转场准备两张常驻的全分辨率 RGB565 PSRAM 快照：在
-368 x 448 面板上每张 329,728 B、合计 659,456 B（644 KiB）。它们由
-`CONFIG_APP_MANAGER_PRESENTATION_SNAPSHOT_ANIMATION` 控制，不使用 internal/DMA heap。
+LVGL 对象。启用 `CONFIG_APP_MANAGER_PRESENTATION_SNAPSHOT_ANIMATION` 时，符合条件的
+动画仅在 PSRAM 中按需分配两张全分辨率 RGB565 快照。368 x 448 面板上每张 329,728 B，
+合计 659,456 B（644 KiB）。即时切换不分配快照。动画完成、取消或回退时先删除已有的
+overlay，再释放缓冲。分配失败只影响当次转场。
 
 对有效的非 `NONE` 转场，后端先采集 source 与 target，再将两张 Image 放入 target Screen
 的全屏不透明 child overlay 并只动画 Image；target 因而在动画开始后保持 active，而其 live
 对象树被 overlay 覆盖。动画完成时先删除 overlay，随后才交付既有 lifecycle completion，
-避免 source 清理时仍有 Image 引用快照。快照模式只支持普通 `RGB565`，并依赖 PSRAM；
-`RGB565_SWAPPED` 实验配置、显式关闭功能或快照资源/采集/对象/动画失败时，自动回退
+避免 source 清理时仍有 Image 引用快照。显式关闭功能或快照资源/采集/对象/动画失败时，自动回退
 `lv_screen_load_anim()` 原生路径。原生调用仍使用 `auto_del=false`，Screen 的最终删除继续由
 lifecycle 决定。非空 Page Screen 必须至少有一个覆盖全屏的不透明直接 child，整个对象树也
 不得设置 `LV_OBJ_FLAG_OVERFLOW_VISIBLE`；透明根或需要屏外绘制的页面会在该次转场回退
@@ -809,8 +809,9 @@ DMA 未完成。
 ESP32-S3 非 TE 显示路径的三个容量参数承担不同职责：App Manager 默认使用两块 44 行
 PSRAM 绘制缓冲（共 64,768 B）。BSP 请求每次 SPI 传输 5 行（3,680 B），队列深度为 2。
 IDF 6.1 将事务上限向上取整到 4,092 B，内部 DMA 中转缓冲同时最多容纳 8,184 B
-像素数据，不含分配器开销。该路径不启用
-PSRAM 直 DMA，也不依赖周期性 SPI fence。
+像素数据，不含分配器开销。软件绘制支持 `RGB565_SWAPPED` 时，S3 固件直接按面板字节序
+绘制，适配器跳过整条缓冲的字节交换。快照仍使用原生 RGB565。P4 和模拟器保留原生
+RGB565 绘制缓冲。S3 不启用 PSRAM 直 DMA，也不依赖周期性 SPI fence。
 
 `CONFIG_APP_MANAGER_DISPLAY_DIAGNOSTICS` 仅用于开发验收。启用后，低优先级 PSRAM 栈
 任务周期采样 adapter FPS、DMA/internal heap 和 PSRAM；LVGL display event 同时记录

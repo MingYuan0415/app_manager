@@ -20,7 +20,9 @@
 
 #include <stdlib.h>
 
-#define EXPECTED_COLOR_FORMAT LV_COLOR_FORMAT_RGB565
+#ifndef EXPECTED_COLOR_FORMAT
+    #define EXPECTED_COLOR_FORMAT LV_COLOR_FORMAT_RGB565
+#endif
 
 struct _lv_display_t
 {

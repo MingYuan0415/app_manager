@@ -107,11 +107,10 @@ config APP_MANAGER_PRESENTATION_SNAPSHOT_ANIMATION
     select LV_USE_IMAGE
     select LV_USE_SNAPSHOT
     help
-        Capture source and destination screens into two persistent RGB565
-        PSRAM buffers, then animate their Image widgets. This avoids drawing
-        the live screen trees during animated transitions at a cost of two
-        full-screen snapshots. Native LVGL screen animations remain the
-        automatic fallback when snapshot resources or capture are unavailable.
+        Capture eligible screens into two temporary RGB565 buffers in PSRAM
+        and animate their Image widgets. The buffers are released after the
+        overlay is deleted. If allocation or capture fails, use native LVGL
+        animation and retry snapshots on the next eligible transition.
 
 config APP_MANAGER_DISPLAY_DIAGNOSTICS
     bool "Enable display performance diagnostics"

@@ -300,11 +300,12 @@ Resource placement rules:
 presentation initializes one permanent neutral Screen. Before MOUNT the
 framework creates an independent LVGL Screen for the Page and deletes it after
 UNMOUNT. A stable foreground has exactly one Page Screen; background pages have
-no LVGL objects. The default `RGB565` configuration prepares two resident
-full-resolution RGB565 PSRAM snapshots for transitions: 329,728 B each on a 368
-x 448 panel, 659,456 B total (644 KiB). They are controlled by
-`CONFIG_APP_MANAGER_PRESENTATION_SNAPSHOT_ANIMATION` and do not use the
-internal/DMA heap.
+no LVGL objects. With `CONFIG_APP_MANAGER_PRESENTATION_SNAPSHOT_ANIMATION`,
+each eligible animation allocates two full-resolution RGB565 snapshots in
+PSRAM only: 329,728 B each on a 368 x 448 panel, 659,456 B total (644 KiB).
+Immediate switches allocate neither buffer. Completion, cancellation and
+fallback release the buffers after deleting any overlay. An allocation failure
+affects only the current transition.
 
 For a valid non-`NONE` transition the backend first captures the source and the
 target, then places both Images into a full-screen opaque child overlay on the
@@ -312,9 +313,8 @@ target Screen and animates only the Images; the target therefore stays active
 once the animation starts while its live object tree is covered by the overlay.
 When the animation completes, the overlay is deleted first and only then is the
 existing lifecycle completion delivered, so source cleanup never runs while an
-Image still references a snapshot. Snapshot mode supports only plain `RGB565`
-and depends on PSRAM; the `RGB565_SWAPPED` experimental configuration, an
-explicit disable, or a snapshot resource/capture/object/animation failure falls
+Image still references a snapshot. Disabling snapshot animation or encountering
+a snapshot resource/capture/object/animation failure falls
 back automatically to the native `lv_screen_load_anim()` path. The native call
 still uses `auto_del=false`, and final Screen deletion continues to be decided
 by the lifecycle. A non-empty Page Screen must have at least one opaque direct
@@ -1041,7 +1041,10 @@ roles: App Manager defaults to two 44-row PSRAM draw buffers (64,768 B total).
 BSP requests 5 rows (3,680 B) per SPI transaction at queue depth 2. IDF 6.1
 rounds the transaction limit to 4,092 B, so up to 8,184 B of pixel data can
 occupy internal DMA bounce buffers at once, excluding allocator overhead.
-That path enables no PSRAM direct DMA and depends on no periodic SPI fence.
+With software support for `RGB565_SWAPPED`, S3 firmware draws in panel byte
+order so the adapter skips its full-strip byte swap. Snapshots retain native
+RGB565. P4 and the simulator keep native RGB565 draw buffers. The S3 path
+enables no PSRAM direct DMA and depends on no periodic SPI fence.
 
 `CONFIG_APP_MANAGER_DISPLAY_DIAGNOSTICS` is for development acceptance only.
 When enabled, a low-priority PSRAM-stack task periodically samples adapter FPS,

@@ -9,9 +9,6 @@
     CONFIG_APP_MANAGER_PRESENTATION_SNAPSHOT_ANIMATION
     #define APP_MANAGER_PRESENTATION_SNAPSHOT_ENABLED 1
     #include "esp_heap_caps.h"
-    #ifndef HOST_TEST
-        #include "esp_log.h"
-    #endif
 #else
     #define APP_MANAGER_PRESENTATION_SNAPSHOT_ENABLED 0
 #endif
@@ -20,7 +17,6 @@
 
 #if APP_MANAGER_PRESENTATION_SNAPSHOT_ENABLED
     #define APP_MANAGER_PRESENTATION_SNAPSHOT_PROGRESS_MAX 1000
-    #define APP_MANAGER_PRESENTATION_LOG_TAG "app_presentation"
 #endif
 
 typedef struct app_manager_presentation_state
@@ -42,7 +38,6 @@ typedef struct app_manager_presentation_state
     app_manager_presentation_completion_cb_t completion;
     void *completion_context;
 #if APP_MANAGER_PRESENTATION_SNAPSHOT_ENABLED
-    bool snapshot_available;
     bool snapshot_running;
     uint32_t snapshot_width;
     uint32_t snapshot_height;
@@ -104,7 +99,7 @@ static void _presentation_remove_loaded_event(void)
 }
 
 #if APP_MANAGER_PRESENTATION_SNAPSHOT_ENABLED
-static void _presentation_snapshot_delete_overlay(void)
+static void _presentation_snapshot_release(void)
 {
     if (s_presentation.snapshot_overlay != NULL &&
             lv_obj_is_valid(s_presentation.snapshot_overlay))
@@ -114,18 +109,9 @@ static void _presentation_snapshot_delete_overlay(void)
     s_presentation.snapshot_overlay = NULL;
     s_presentation.snapshot_from_image = NULL;
     s_presentation.snapshot_to_image = NULL;
-}
-
-static void _presentation_snapshot_abort(void)
-{
-    lv_anim_delete(&s_presentation, NULL);
-    _presentation_snapshot_delete_overlay();
     s_presentation.snapshot_running = false;
     s_presentation.snapshot_effect = APP_MANAGER_TRANSITION_NONE;
-}
 
-static void _presentation_snapshot_release_buffers(void)
-{
     for (size_t index = 0U;
             index < sizeof(s_presentation.snapshot_data) /
             sizeof(s_presentation.snapshot_data[0]); index++)
@@ -135,52 +121,27 @@ static void _presentation_snapshot_release_buffers(void)
     }
     memset(s_presentation.snapshot_draw_buffers, 0,
            sizeof(s_presentation.snapshot_draw_buffers));
-    s_presentation.snapshot_available = false;
-    s_presentation.snapshot_width = 0U;
-    s_presentation.snapshot_height = 0U;
 }
 
-static void _presentation_snapshot_disable(const char *reason)
+static void _presentation_snapshot_abort(void)
 {
-    _presentation_snapshot_release_buffers();
-#ifndef HOST_TEST
-    ESP_LOGW(APP_MANAGER_PRESENTATION_LOG_TAG,
-             "snapshot animation disabled: %s", reason);
-#else
-    (void)reason;
-#endif
+    lv_anim_delete(&s_presentation, NULL);
+    _presentation_snapshot_release();
 }
 
-static void _presentation_snapshot_init_buffers(void)
+static bool _presentation_snapshot_allocate(void)
 {
-    const int32_t horizontal_resolution =
-        lv_display_get_horizontal_resolution(s_presentation.display);
-    const int32_t vertical_resolution =
-        lv_display_get_vertical_resolution(s_presentation.display);
-    uint32_t stride = 0U;
-    uint32_t data_size = 0U;
-
-    if (horizontal_resolution <= 0 || vertical_resolution <= 0)
-    {
-        _presentation_snapshot_disable("invalid display resolution");
-        return;
-    }
-
-    s_presentation.snapshot_width = (uint32_t)horizontal_resolution;
-    s_presentation.snapshot_height = (uint32_t)vertical_resolution;
-    stride = lv_draw_buf_width_to_stride(s_presentation.snapshot_width,
-                                         LV_COLOR_FORMAT_RGB565);
+    const uint32_t stride = lv_draw_buf_width_to_stride(s_presentation.snapshot_width,
+        LV_COLOR_FORMAT_RGB565);
     if (stride == 0U ||
             s_presentation.snapshot_height > UINT32_MAX / stride)
     {
-        _presentation_snapshot_disable("invalid draw buffer size");
-        return;
+        return false;
     }
-    data_size = stride * s_presentation.snapshot_height;
+    uint32_t data_size = stride * s_presentation.snapshot_height;
     if (data_size > UINT32_MAX - (LV_DRAW_BUF_ALIGN - 1U))
     {
-        _presentation_snapshot_disable("invalid draw buffer size");
-        return;
+        return false;
     }
     data_size = ((data_size + LV_DRAW_BUF_ALIGN - 1U) /
                  LV_DRAW_BUF_ALIGN) * LV_DRAW_BUF_ALIGN;
@@ -189,27 +150,21 @@ static void _presentation_snapshot_init_buffers(void)
             index < sizeof(s_presentation.snapshot_data) /
             sizeof(s_presentation.snapshot_data[0]); index++)
     {
-        s_presentation.snapshot_data[index] = heap_caps_aligned_calloc(
-                LV_DRAW_BUF_ALIGN, 1U, data_size,
+        s_presentation.snapshot_data[index] = heap_caps_aligned_alloc(
+                LV_DRAW_BUF_ALIGN, data_size,
                 MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-        if (s_presentation.snapshot_data[index] == NULL)
+        if (s_presentation.snapshot_data[index] == NULL ||
+                lv_draw_buf_init(&s_presentation.snapshot_draw_buffers[index],
+                                 s_presentation.snapshot_width,
+                                 s_presentation.snapshot_height,
+                                 LV_COLOR_FORMAT_RGB565, stride,
+                                 s_presentation.snapshot_data[index],
+                                 data_size) != LV_RESULT_OK)
         {
-            _presentation_snapshot_disable("PSRAM allocation failed");
-            return;
-        }
-        if (lv_draw_buf_init(&s_presentation.snapshot_draw_buffers[index],
-                             s_presentation.snapshot_width,
-                             s_presentation.snapshot_height,
-                             LV_COLOR_FORMAT_RGB565, stride,
-                             s_presentation.snapshot_data[index],
-                             data_size) != LV_RESULT_OK)
-        {
-            _presentation_snapshot_disable("draw buffer initialization failed");
-            return;
+            return false;
         }
     }
-
-    s_presentation.snapshot_available = true;
+    return true;
 }
 
 static bool _presentation_snapshot_tree_has_visible_overflow(
@@ -390,9 +345,7 @@ static void _presentation_snapshot_animation_completed(lv_anim_t *animation)
 
     _presentation_snapshot_progress_cb(&s_presentation,
                                        APP_MANAGER_PRESENTATION_SNAPSHOT_PROGRESS_MAX);
-    _presentation_snapshot_delete_overlay();
-    s_presentation.snapshot_running = false;
-    s_presentation.snapshot_effect = APP_MANAGER_TRANSITION_NONE;
+    _presentation_snapshot_release();
     if (_presentation_screen_is_valid(s_presentation.to_screen))
     {
         lv_obj_invalidate(s_presentation.to_screen);
@@ -409,15 +362,19 @@ static esp_err_t _presentation_start_snapshot(
     lv_obj_t *to_image = NULL;
     lv_anim_t animation;
 
-    if (!s_presentation.snapshot_available)
+    const int32_t width = lv_display_get_horizontal_resolution(s_presentation.display);
+    const int32_t height = lv_display_get_vertical_resolution(s_presentation.display);
+    if (width <= 0 || height <= 0)
     {
-        app_manager_display_diagnostics_snapshot_prepare_finished(true);
-        return ESP_ERR_NOT_SUPPORTED;
+        goto fallback;
     }
+    s_presentation.snapshot_width = (uint32_t)width;
+    s_presentation.snapshot_height = (uint32_t)height;
     if (!_presentation_snapshot_screen_is_eligible(
                 s_presentation.from_screen) ||
             !_presentation_snapshot_screen_is_eligible(
-                s_presentation.to_screen))
+                s_presentation.to_screen) ||
+            !_presentation_snapshot_allocate())
     {
         goto fallback;
     }
@@ -521,10 +478,7 @@ static esp_err_t _presentation_start_snapshot(
     return ESP_OK;
 
 fallback:
-    lv_anim_delete(&s_presentation, _presentation_snapshot_progress_cb);
-    _presentation_snapshot_delete_overlay();
-    s_presentation.snapshot_running = false;
-    s_presentation.snapshot_effect = APP_MANAGER_TRANSITION_NONE;
+    _presentation_snapshot_abort();
     app_manager_display_diagnostics_snapshot_prepare_finished(true);
     if (lv_display_get_screen_active(s_presentation.display) ==
             s_presentation.from_screen)
@@ -811,10 +765,6 @@ esp_err_t app_manager_presentation_init(void)
         goto fail;
     }
 
-#if APP_MANAGER_PRESENTATION_SNAPSHOT_ENABLED
-    _presentation_snapshot_init_buffers();
-#endif
-
     s_presentation.neutral_screen = lv_obj_create(NULL);
     if (s_presentation.neutral_screen == NULL)
     {
@@ -883,10 +833,6 @@ fail:
     {
         lv_obj_delete(s_presentation.neutral_screen);
     }
-#if APP_MANAGER_PRESENTATION_SNAPSHOT_ENABLED
-    _presentation_snapshot_abort();
-    _presentation_snapshot_release_buffers();
-#endif
     memset(&s_presentation, 0, sizeof(s_presentation));
     return result;
 }
@@ -924,9 +870,6 @@ esp_err_t app_manager_presentation_deinit(void)
     {
         lv_obj_delete(s_presentation.neutral_screen);
     }
-#if APP_MANAGER_PRESENTATION_SNAPSHOT_ENABLED
-    _presentation_snapshot_release_buffers();
-#endif
     memset(&s_presentation, 0, sizeof(s_presentation));
     return ESP_OK;
 }
