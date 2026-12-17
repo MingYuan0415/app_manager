@@ -121,6 +121,7 @@ typedef struct app_manager_page_context
     lv_obj_t *screen;
     /** Current immutable navigation arguments, or NULL when absent. */
     const app_manager_typed_blob_t *arguments;
+    bool exclusive; /**< This instance owns the initial exclusive flow. */
 } app_manager_page_context_t;
 
 /**
@@ -281,6 +282,8 @@ typedef enum
     APP_MANAGER_NAV_OP_BACK_TO,        /**< Navigate back to a retained page. */
     APP_MANAGER_NAV_OP_REMOVE_PAGE,    /**< Remove a retained page. */
     APP_MANAGER_NAV_OP_CLEANUP_BACKGROUND, /**< Stop eligible background apps. */
+    APP_MANAGER_NAV_OP_START_EXCLUSIVE, /**< Start the first App with only in-App navigation. */
+    APP_MANAGER_NAV_OP_FINISH_EXCLUSIVE, /**< Replace its root with the named App. */
     APP_MANAGER_NAV_OP_END,            /**< Internal range sentinel. */
 } app_manager_nav_operation_t;
 

@@ -101,6 +101,7 @@ static atomic_uint s_paused_running_apps;
 static atomic_bool s_active_home_valid;
 static atomic_bool s_active_is_home;
 static atomic_bool s_active_home_root;
+static atomic_bool s_active_exclusive;
 
 #ifdef HOST_TEST
     static _Atomic(app_manager_lifecycle_observer_t) s_host_observer;
@@ -140,6 +141,7 @@ static void _lifecycle_publish_active_home(void)
                       active->descriptor->root_page_id) == 0;
     }
     atomic_store_explicit(&s_active_home_root, root, memory_order_release);
+    atomic_store(&s_active_exclusive, active != NULL && active->exclusive);
     atomic_store_explicit(&s_active_is_home, is_home, memory_order_release);
     atomic_store_explicit(&s_active_home_valid, true, memory_order_release);
 }
@@ -291,6 +293,7 @@ static void _lifecycle_call_ops(const app_manager_page_ops_t *ops,
         .route_user_data = app_manager_this_page_userdata(),
         .screen = app_manager_this_page_screen(),
         .arguments = app_manager_this_page_arguments(),
+        .exclusive = s_handler_page->app->exclusive,
     };
     esp_err_t cleanup_result = ESP_OK;
 
@@ -1010,6 +1013,7 @@ static esp_err_t _lifecycle_create_app(const char *app_id,
         return ESP_ERR_NO_MEM;
     }
     app->descriptor = descriptor;
+    app->exclusive = request->operation == APP_MANAGER_NAV_OP_START_EXCLUSIVE;
     const app_manager_page_route_t *first_route =
         (descriptor->flags & APP_MANAGER_APP_FLAG_TRANSIENT_ROOT) != 0U ?
         target_route : root_route;
@@ -1876,8 +1880,9 @@ static esp_err_t _lifecycle_run_app(
     app_manager_transition_t transition =
         _lifecycle_resolve_request_transition(request,
             &s_settings.app_forward);
+    const bool replace = request->operation == APP_MANAGER_NAV_OP_FINISH_EXCLUSIVE;
     result = _lifecycle_begin_transition(
-                 LIFECYCLE_TRANSITION_FORWARD_APP,
+                 replace ? LIFECYCLE_TRANSITION_BACK_APP : LIFECYCLE_TRANSITION_FORWARD_APP,
                  source_app, source_page, target_app, target_page,
                  app_created, false, &transition, completion, context);
     return result;
@@ -2275,6 +2280,8 @@ static bool _lifecycle_request_valid(const app_manager_nav_request_t *request)
     switch (request->operation)
     {
     case APP_MANAGER_NAV_OP_RUN:
+    case APP_MANAGER_NAV_OP_START_EXCLUSIVE:
+    case APP_MANAGER_NAV_OP_FINISH_EXCLUSIVE:
     case APP_MANAGER_NAV_OP_EXIT:
         valid = request->app_id != NULL;
         break;
@@ -2297,6 +2304,33 @@ static bool _lifecycle_request_valid(const app_manager_nav_request_t *request)
         break;
     }
     return valid;
+}
+
+static bool _lifecycle_navigation_allowed(const app_manager_nav_request_t *request)
+{
+    const app_manager_app_node_t *active = s_model.active_app;
+    if (request->operation == APP_MANAGER_NAV_OP_START_EXCLUSIVE)
+    {
+        return active == NULL;
+    }
+    if (active == NULL || !active->exclusive)
+    {
+        return request->operation != APP_MANAGER_NAV_OP_FINISH_EXCLUSIVE;
+    }
+    const bool root = active->current_page->previous == NULL;
+    const bool same = request->app_id == NULL || strcmp(request->app_id, active->descriptor->id) == 0;
+    switch (request->operation)
+    {
+    case APP_MANAGER_NAV_OP_FINISH_EXCLUSIVE:
+        return root && !same;
+    case APP_MANAGER_NAV_OP_OPEN_PAGE:
+    case APP_MANAGER_NAV_OP_BACK_TO:
+        return same;
+    case APP_MANAGER_NAV_OP_BACK:
+        return same && !root;
+    default:
+        return false;
+    }
 }
 
 esp_err_t app_manager_lifecycle_navigate(
@@ -2325,6 +2359,10 @@ esp_err_t app_manager_lifecycle_navigate(
     {
         return result;
     }
+    if (!_lifecycle_navigation_allowed(request))
+    {
+        return ESP_ERR_INVALID_STATE;
+    }
     const char *cleanup_excluded_app_id =
         request->operation == APP_MANAGER_NAV_OP_EXIT ? request->app_id : NULL;
     result = _lifecycle_retry_pending_cleanup(cleanup_excluded_app_id);
@@ -2335,6 +2373,8 @@ esp_err_t app_manager_lifecycle_navigate(
     switch (request->operation)
     {
     case APP_MANAGER_NAV_OP_RUN:
+    case APP_MANAGER_NAV_OP_START_EXCLUSIVE:
+    case APP_MANAGER_NAV_OP_FINISH_EXCLUSIVE:
         result = _lifecycle_run_app(request, completion, context);
         break;
     case APP_MANAGER_NAV_OP_EXIT:
@@ -2531,6 +2571,11 @@ bool app_manager_lifecycle_screen_mutation_allowed(void)
 {
     return atomic_load_explicit(&s_screen_phase, memory_order_acquire) ==
            LIFECYCLE_SCREEN_ACTIVE;
+}
+
+bool app_manager_lifecycle_exclusive(void)
+{
+    return atomic_load(&s_active_home_valid) && atomic_load(&s_active_exclusive);
 }
 
 bool app_manager_lifecycle_active_is_home_snapshot(bool *valid)

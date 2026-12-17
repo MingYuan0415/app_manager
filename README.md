@@ -719,6 +719,8 @@ All navigation uses `app_manager_nav_request_t`:
 | operation | Semantics |
 | --- | --- |
 | `RUN` | Create an App, or bring an existing App to the foreground |
+| `START_EXCLUSIVE` | Start the initial App with navigation confined to its own pages |
+| `FINISH_EXCLUSIVE` | Replace the exclusive root with another App and retire the initial App |
 | `EXIT` | Exit the specified App |
 | `EXIT_SELF` | Exit the App that owns the calling lifecycle callback |
 | `OPEN_PAGE` | Open a static Page; start or foreground the target App when needed |
@@ -1215,7 +1217,7 @@ app_manager_init (input/PM admission closed)
 register UI dispatcher with event bus
 start power service
 start connectivity services
-navigate RUN SETUP (first boot) or HOME
+navigate START_EXCLUSIVE SETUP (pending wizard) or RUN HOME
 app_manager_display_commit_initial (show panel, keep indev closed)
 app_manager_startup_commit (open touch, key, and PM admission)
 ```
@@ -1223,7 +1225,16 @@ app_manager_startup_commit (open touch, key, and PM admission)
 `main/app_runtime.c` initializes the connectivity services before the first
 frame is committed; the panel stays off until display_commit_initial, so
 connectivity service initialization counts toward the hidden time before the
-first frame. The first boot enters SETUP and later boots enter HOME.
+first frame. Products with radio and Setup start the exclusive wizard while
+onboarding is pending. During this flow, Home shortcuts, root back, task
+switcher and control center cannot leave or cover the wizard. Subpage back
+remains available. Returning through `FINISH_EXCLUSIVE` removes Setup from
+history; a failed transition keeps the wizard active. A normal launch from
+Settings does not claim exclusivity.
+
+`app_manager_pm_hold_display(duration_ms)` postpones automatic dim and off
+without changing the configured timeout. The foreground page releases the
+hold with zero on pause. Explicit screen-off still works.
 
 ## 14. Tests and Verification
 

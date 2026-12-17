@@ -129,6 +129,9 @@ bool app_manager_lifecycle_active_is_home_snapshot(bool *valid);
  */
 bool app_manager_lifecycle_active_home_root_snapshot(bool *valid);
 
+/** @brief Check whether the foreground App owns exclusive navigation. */
+bool app_manager_lifecycle_exclusive(void);
+
 #ifdef HOST_TEST
 /** @brief Observation points around a host-test lifecycle callback. */
 typedef enum app_manager_lifecycle_observer_phase

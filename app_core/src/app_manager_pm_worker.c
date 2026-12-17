@@ -15,8 +15,17 @@
 #endif
 #include <string.h>
 
+static atomic_uint s_display_hold_deadline;
+
+void app_manager_pm_hold_display(uint32_t duration_ms)
+{
+    const uint32_t now = (uint32_t)(esp_timer_get_time() / 1000);
+    atomic_store(&s_display_hold_deadline, duration_ms == 0U ? 0U : now + duration_ms);
+}
+
 static void _control_discard_shutdown_pending(void)
 {
+    atomic_store(&s_display_hold_deadline, 0U);
     atomic_store_explicit(&s_wake_pending, false, memory_order_release);
     atomic_store_explicit(&s_power_pending_events, 0U, memory_order_release);
     atomic_store_explicit(&s_power_pending_wake, false, memory_order_release);
@@ -418,6 +427,16 @@ static void _control_poll_pm(void)
             s_state == APP_MANAGER_PM_STANDBY || s_off_timeout_ms < 0)
     {
         return;
+    }
+    unsigned deadline = atomic_load(&s_display_hold_deadline);
+    if (deadline != 0U)
+    {
+        if ((int32_t)(deadline - (uint32_t)(now / 1000)) > 0)
+        {
+            s_last_activity_us = now;
+            return;
+        }
+        atomic_compare_exchange_strong(&s_display_hold_deadline, &deadline, 0U);
     }
     if (s_state == APP_MANAGER_PM_ACTIVE && idle_ms >= s_dim_timeout_ms)
     {

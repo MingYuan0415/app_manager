@@ -48,6 +48,7 @@ struct app_manager_page_node
 struct app_manager_app_node
 {
     bool in_use;
+    bool exclusive;
     bool cleanup_pending;
     bool active;
     const app_manager_app_desc_t *descriptor;

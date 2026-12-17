@@ -1548,7 +1548,7 @@ static void _cc_open(void)
 
 static bool _cc_band_ready(void)
 {
-    return s_cc.initialized && s_cc.policy_enabled &&
+    return s_cc.initialized && s_cc.policy_enabled && !app_manager_lifecycle_exclusive() &&
            s_cc.state == CC_STATE_HIDDEN &&
            !app_manager_is_transitioning() &&
            app_manager_lifecycle_screen_mutation_allowed();
@@ -1794,7 +1794,7 @@ esp_err_t app_manager_control_center_deinit(void)
 
 esp_err_t app_manager_control_center_show(void)
 {
-    if (!s_cc.initialized || s_cc.root == NULL)
+    if (!s_cc.initialized || s_cc.root == NULL || app_manager_lifecycle_exclusive())
     {
         return ESP_ERR_INVALID_STATE;
     }

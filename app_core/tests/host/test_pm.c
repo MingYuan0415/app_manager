@@ -835,6 +835,14 @@ int main(void)
     assert(app_manager_pm_get_state() == APP_MANAGER_PM_ACTIVE);
     s_charging_key_owned = false;
 
+    app_manager_pm_hold_display(120000U);
+    _set_time_ms(60000);
+    usleep(150000);
+    assert(app_manager_pm_get_state() == APP_MANAGER_PM_ACTIVE);
+    assert(app_manager_pm_get_timeout_ms() == 30000);
+    _set_time_ms(0);
+    app_manager_pm_hold_display(0U);
+
     _reset_transition_trace();
     assert(app_manager_pm_request_screen_off() == ESP_OK);
     wait_for_state(APP_MANAGER_PM_SCREEN_OFF);

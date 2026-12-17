@@ -2,6 +2,7 @@
 #include "mt_log.h"
 
 #include "app_manager.h"
+#include "app_manager_lifecycle.h"
 #include "app_manager_lifecycle_internal.h"
 #include "app_manager_navigation.h"
 #include "app_manager_task_switcher.h"
@@ -767,7 +768,7 @@ esp_err_t app_manager_task_switcher_deinit(void)
 
 esp_err_t app_manager_task_switcher_show(void)
 {
-    if (s_switcher.root == NULL)
+    if (s_switcher.root == NULL || app_manager_lifecycle_exclusive())
     {
         return ESP_ERR_INVALID_STATE;
     }

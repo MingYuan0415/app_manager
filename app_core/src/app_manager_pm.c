@@ -679,6 +679,10 @@ static void _control_home_action_push(uint32_t action)
 static void _control_home_click_on_active(uint32_t generation,
         int64_t event_us)
 {
+    if (app_manager_lifecycle_exclusive())
+    {
+        return;
+    }
     const uint32_t state = atomic_load(&s_home_click_state);
     const uint32_t window_generation = atomic_load(&s_home_click_generation);
     if (state == APP_MANAGER_HOME_CLICK_WAIT_SECOND &&

@@ -2522,6 +2522,38 @@ static void _test_task_switcher_helpers(void)
     assert(_navigate(&call) == ESP_OK);
 }
 
+static void _test_exclusive_start(void)
+{
+    nav_call_t call = _request(APP_MANAGER_NAV_OP_START_EXCLUSIVE, "a", NULL);
+    assert(_navigate(&call) == ESP_OK);
+    assert(app_manager_lifecycle_exclusive());
+    call = _request(APP_MANAGER_NAV_OP_BACK, NULL, NULL);
+    assert(_navigate(&call) == ESP_ERR_INVALID_STATE);
+    call = _request(APP_MANAGER_NAV_OP_RUN, "b", NULL);
+    assert(_navigate(&call) == ESP_ERR_INVALID_STATE);
+    call = _request(APP_MANAGER_NAV_OP_OPEN_PAGE, "b", "root");
+    assert(_navigate(&call) == ESP_ERR_INVALID_STATE);
+    call = _request(APP_MANAGER_NAV_OP_OPEN_PAGE, "a", "one");
+    assert(_navigate(&call) == ESP_OK);
+    call = _request(APP_MANAGER_NAV_OP_FINISH_EXCLUSIVE, "b", NULL);
+    assert(_navigate(&call) == ESP_ERR_INVALID_STATE);
+    call = _request(APP_MANAGER_NAV_OP_BACK, NULL, NULL);
+    assert(_navigate(&call) == ESP_OK);
+    s_a_root.stop_failures = 1U;
+    call = _request(APP_MANAGER_NAV_OP_FINISH_EXCLUSIVE, "b", NULL);
+    assert(_navigate(&call) == ESP_FAIL);
+    assert(app_manager_lifecycle_exclusive());
+    assert(app_page_is_actived("a", "root"));
+    call = _request(APP_MANAGER_NAV_OP_FINISH_EXCLUSIVE, "b", NULL);
+    assert(_navigate(&call) == ESP_OK);
+    assert(!app_manager_lifecycle_exclusive());
+    assert(!app_manager_is_page_present("a", "root"));
+    assert(app_page_is_actived("b", "root"));
+    call = _request(APP_MANAGER_NAV_OP_EXIT, "b", NULL);
+    assert(_navigate(&call) == ESP_OK);
+    _trace_reset();
+}
+
 static void _prepare_deinit_cleanup_retry(void)
 {
     nav_call_t call = _request(APP_MANAGER_NAV_OP_RUN, "a", NULL);
@@ -2548,6 +2580,7 @@ int main(void)
     app_manager_lifecycle_host_set_observer(_lifecycle_observer);
     _expect_back_target(APP_MANAGER_LIFECYCLE_BACK_TARGET_NONE, NULL);
 
+    _test_exclusive_start();
     _lifecycle_log_capture_begin();
     _test_run_and_page_navigation();
     _test_scroll_restore_after_screen_pause();

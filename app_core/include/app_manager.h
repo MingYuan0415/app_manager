@@ -383,6 +383,12 @@ bool      app_manager_pm_is_standby_supported(void);
  * @return ESP_OK when accepted, otherwise an ESP-IDF error.
  */
 esp_err_t app_manager_pm_notify_user_activity(void);
+
+/**
+ * @brief Postpone automatic dim/off for the foreground page without changing user settings.
+ * @param duration_ms Hold duration in milliseconds, or zero to release on PAUSE.
+ */
+void app_manager_pm_hold_display(uint32_t duration_ms);
 /**
  * @brief Notify application PM of ISR-context user activity.
  * @return true when latched; false while application control is unavailable.

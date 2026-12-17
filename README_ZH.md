@@ -553,6 +553,8 @@ esp_err_t app_manager_charging_update(const app_manager_charging_info_t *info);
 | operation | 语义 |
 | --- | --- |
 | `RUN` | 创建 App，或把已有 App 提到前台 |
+| `START_EXCLUSIVE` | 启动首个 App，导航仅限本应用内的页面 |
+| `FINISH_EXCLUSIVE` | 从独占根页切换到另一个 App，并移除首个 App |
 | `EXIT` | 退出指定 App |
 | `EXIT_SELF` | 退出发起生命周期回调所属的 App |
 | `OPEN_PAGE` | 打开静态 Page；必要时启动或前置目标 App |
@@ -947,14 +949,19 @@ app_manager_init（input/PM admission closed）
 register UI dispatcher with event bus
 start power service
 start connectivity services
-navigate RUN SETUP（首次启动）或 HOME
+navigate START_EXCLUSIVE SETUP（待引导）或 RUN HOME
 app_manager_display_commit_initial（show panel, keep indev closed）
 app_manager_startup_commit（open touch, key, and PM admission）
 ```
 
 `main/app_runtime.c` 在首帧提交前初始化连接服务；面板在 display_commit_initial
-之前保持关闭，因此连接服务初始化会计入首帧前的隐藏时间。首次启动进入 SETUP，
-后续启动进入 HOME。
+之前保持关闭，因此连接服务初始化会计入首帧前的隐藏时间。具备无线能力且安装了 Setup
+的产品在待引导时独占启动向导。此时主页快捷键、根页返回、任务切换器和控制中心不能跳出或覆盖向导，
+子页仍可返回。`FINISH_EXCLUSIVE` 成功时从历史中移除 Setup，切换失败则保留向导。
+从设置正常打开向导时不独占。
+
+`app_manager_pm_hold_display(duration_ms)` 推迟自动调暗和熄屏，不改动用户配置的超时时间。
+前台页面在暂停时传零释放保亮，主动熄屏仍然有效。
 
 ## 14. 测试与验证
 
