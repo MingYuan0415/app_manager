@@ -44,6 +44,8 @@
 #define APP_MANAGER_ID_FLYBIRDS "flybirds"
 /** @brief Stable identifier of the QQ Music application. */
 #define APP_MANAGER_ID_MUSIC "music"
+/** @brief Stable identifier of the notes and to-do application. */
+#define APP_MANAGER_ID_NOTES "notes"
 
 /* Shared system UI image semantic IDs. The App resource header aliases these
  * values so a product-wide glyph renumbering has one owner. */
