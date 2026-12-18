@@ -535,6 +535,11 @@ esp_err_t app_manager_navigation_suspend_begin(void)
     return ESP_OK;
 }
 
+bool app_manager_navigation_is_suspend_gate_closed(void)
+{
+    return atomic_load(&s_suspend_gate);
+}
+
 esp_err_t app_manager_navigation_suspend_end(void)
 {
     if (!atomic_load(&s_initialized))

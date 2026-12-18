@@ -282,6 +282,15 @@ esp_err_t app_manager_screen_resume(void);
  */
 bool     app_manager_screen_is_suspended(void);
 /**
+ * @brief Report whether display-sleep preparation has closed navigation admission.
+ *
+ * Pages can use this during ONPAUSE to distinguish a screen-suspend pause from
+ * a navigation pause and avoid blocking sleep on an interactive confirmation.
+ *
+ * @return true while the display-sleep navigation gate is closed.
+ */
+bool app_manager_navigation_is_suspend_gate_closed(void);
+/**
  * @brief Fence the initial active screen, then enable the panel and touch IRQ.
  * @return ESP_OK when the first visible frame commits, otherwise an ESP-IDF error.
  */
