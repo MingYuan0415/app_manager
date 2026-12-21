@@ -51,6 +51,7 @@ typedef enum
     APP_MANAGER_HOME_ACTION_MENU,         /**< OPEN_APP applications menu. */
     APP_MANAGER_HOME_ACTION_TASK_SWITCHER, /**< SHOW system task switcher. */
     APP_MANAGER_HOME_ACTION_CONTROL_CENTER, /**< SHOW control center. */
+    APP_MANAGER_HOME_ACTION_BACK,         /**< Navigate back one page. */
 } app_manager_home_action_t;
 
 /** @brief Capacity of the resolved HOME action FIFO. */
@@ -85,6 +86,7 @@ typedef enum
     CONTROL_SET_BRIGHTNESS_TEMP,   /**< Apply temporary brightness. */
     CONTROL_SET_OFF_TIMEOUT,       /**< Persist inactivity timeout. */
     CONTROL_SET_STANDBY_TIMEOUT,   /**< Persist standby delay. */
+    CONTROL_SAVE_KEYMAP,           /**< Persist the current key bindings. */
     CONTROL_STANDBY_NOW,           /**< Screen off then enter standby at once. */
     CONTROL_STOP,                  /**< Stop the worker after restoration. */
 } control_command_type_t;
@@ -115,6 +117,7 @@ typedef struct control_command
         uint32_t touch_generation; /**< Touch-admission generation. */
         uint8_t brightness;        /**< Requested display brightness. */
         int32_t timeout_ms;        /**< Requested timeout in milliseconds. */
+
     } data;
 } control_command_t;
 
@@ -164,6 +167,10 @@ extern atomic_bool s_brightness_temp_pending;
 extern atomic_bool s_control_admitted;
 extern bool s_power_wake_click_pending;
 extern bool s_power_long_press_seen;
+/** @brief Swallow the release after a long-press action put the panel to sleep. */
+extern bool s_power_long_press_sleep_pending;
+/** @brief Swallow the release after a HOME long-press action put the panel to sleep. */
+extern bool s_home_long_press_sleep_pending;
 /** @brief Worker-owned wake classification for the queued HOME sequence. */
 extern uint32_t s_home_worker_wake_generation;
 /** @brief Worker-owned HOME click disambiguation state. */
@@ -174,6 +181,12 @@ extern atomic_uint s_home_click_generation;
 extern int64_t s_home_click_event_us;
 /** @brief Microsecond deadline of the pending single-click window. */
 extern int64_t s_home_click_deadline_us;
+/** @brief Worker-owned POWER click disambiguation state. */
+extern atomic_uint s_power_click_state;
+/** @brief Admission time of the POWER click that armed the window. */
+extern int64_t s_power_click_event_us;
+/** @brief Microsecond deadline of the pending POWER click window. */
+extern int64_t s_power_click_deadline_us;
 /** @brief Producer fallback for active HOME clicks lost to a full queue. */
 extern atomic_flag s_home_click_fallback_lock;
 /** @brief Queue-full fallback click records. */
@@ -199,6 +212,9 @@ extern uint32_t s_home_action_count;
  *         armed.
  */
 uint32_t app_manager_control_home_click_wait_ms(void);
+
+/** @brief Apply a relative brightness step on the application-control worker. */
+void app_manager_control_adjust_brightness(int direction);
 
 /** @brief Start a new HOME input sequence and return its nonzero generation. */
 static inline uint32_t _app_manager_control_home_sequence_begin(void)

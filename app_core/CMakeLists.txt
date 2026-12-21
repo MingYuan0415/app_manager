@@ -1,5 +1,6 @@
 idf_component_register(
     SRCS "src/app_manager_pm.c"
+         "src/app_manager_keymap.c"
          "src/app_manager_persistence.c"
          "src/app_manager_pm_api.c"
          "src/app_manager_pm_init.c"

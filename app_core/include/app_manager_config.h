@@ -42,6 +42,7 @@ typedef struct app_manager_config
     app_manager_standby_ops_t     standby_ops; /**< Optional system-PM bridge; complete when standby_supported is true, all NULL otherwise. */
     bool                      standby_supported; /**< True when the product supports CPU standby; false selects screen-off only. */
     app_manager_control_center_ops_t control_center_ops; /**< Optional; a NULL callback hides the tile or row it would serve. The volume row needs both get_volume and set_volume. */
+    app_manager_key_action_ops_t key_action_ops; /**< Optional; audio callbacks enable volume and mute key actions. */
     size_t                    max_resident_apps; /**< 0 selects APP_MANAGER_MAX_RESIDENT_APPS; larger values are rejected. */
     app_manager_resident_policy_t resident_policy; /**< Full-capacity behavior. */
     app_manager_transition_t  app_forward_transition; /**< Zero selects FADE, 220 ms. */

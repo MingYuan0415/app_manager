@@ -120,6 +120,7 @@ add_executable(test_control
     test_pm.c
     host_control_port.c
     "${APP_CORE_DIR}/src/app_manager_pm.c"
+    "${APP_CORE_DIR}/src/app_manager_keymap.c"
     "${APP_CORE_DIR}/src/app_manager_pm_api.c"
     "${APP_CORE_DIR}/src/app_manager_pm_init.c"
     "${APP_CORE_DIR}/src/app_manager_pm_worker.c"

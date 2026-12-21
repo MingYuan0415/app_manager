@@ -14,6 +14,7 @@ static const char *const s_expected_keys[] =
     "pm_dim_to",
     "pm_timeout",
     "pm_stby_dly",
+    "keymap",
 };
 static bool s_present[sizeof(s_expected_keys) / sizeof(s_expected_keys[0])];
 static size_t s_erase_calls;
@@ -73,6 +74,7 @@ static void _test_stops_on_storage_failure(void)
     assert(s_present[1]);
     assert(s_present[2]);
     assert(s_present[3]);
+    assert(s_present[4]);
 }
 
 int main(void)

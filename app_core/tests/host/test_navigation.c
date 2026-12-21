@@ -70,6 +70,7 @@ static unsigned s_gesture_begin_count;
 static unsigned s_gesture_settled_count;
 static bool s_acquire_token_on_settled;
 static bool s_settled_token_acquired;
+static bool s_modal_sheet_active;
 static atomic_bool s_block_next_post;
 static atomic_bool s_blocked_post_entered;
 static atomic_bool s_blocked_post_release;
@@ -102,6 +103,7 @@ static void _reset_observation(void)
     s_gesture_settled_count = 0U;
     s_acquire_token_on_settled = false;
     s_settled_token_acquired = false;
+    s_modal_sheet_active = false;
     atomic_store(&s_block_next_post, false);
     atomic_store(&s_blocked_post_entered, false);
     atomic_store(&s_blocked_post_release, false);
@@ -338,6 +340,12 @@ void app_manager_back_gesture_navigation_settled(void)
         s_settled_token_acquired =
             app_manager_navigation_gesture_token_acquire(&token);
     }
+}
+
+bool app_manager_back_gesture_modal_sheet_active(void)
+{
+    assert(s_ui_worker);
+    return s_modal_sheet_active;
 }
 
 bool app_manager_lifecycle_screen_access_begin(void)
@@ -1083,6 +1091,81 @@ static void _test_deinit_finishes_pending(void)
            ESP_ERR_INVALID_STATE);
 }
 
+static void _test_system_back_rules(void)
+{
+    extern bool host_task_switcher_visible;
+    extern unsigned host_task_switcher_navigation_begin_count;
+    extern bool host_control_center_visible;
+
+    host_task_switcher_visible = false;
+    host_control_center_visible = false;
+    s_back_target = APP_MANAGER_LIFECYCLE_BACK_TARGET_PAGE;
+    s_back_source_app_id = "settings";
+    assert(app_manager_navigation_submit_system_op(
+               APP_MANAGER_NAV_SYSTEM_BACK,
+               _system_completion, &s_completion_count) == ESP_OK);
+    _run_all_posts();
+    assert(s_lifecycle_call_count == 1U);
+    assert(s_observed_request.operation == APP_MANAGER_NAV_OP_BACK);
+    assert(strcmp(s_observed_app_id, "settings") == 0);
+    assert(atomic_load(&s_completion_count) == 1U);
+
+    /* A visible task switcher is dismissed without navigating underneath. */
+    host_task_switcher_visible = true;
+    const unsigned switcher_before =
+        host_task_switcher_navigation_begin_count;
+    assert(app_manager_navigation_submit_system_op(
+               APP_MANAGER_NAV_SYSTEM_BACK,
+               _system_completion, &s_completion_count) == ESP_OK);
+    _run_all_posts();
+    assert(host_task_switcher_navigation_begin_count == switcher_before + 1U);
+    assert(s_lifecycle_call_count == 1U);
+    assert(atomic_load(&s_completion_count) == 2U);
+    host_task_switcher_visible = false;
+
+    /* A visible control center is hidden without navigating underneath. */
+    host_control_center_visible = true;
+    assert(app_manager_navigation_submit_system_op(
+               APP_MANAGER_NAV_SYSTEM_BACK,
+               _system_completion, &s_completion_count) == ESP_OK);
+    _run_all_posts();
+    assert(!host_control_center_visible);
+    assert(s_lifecycle_call_count == 1U);
+    assert(atomic_load(&s_completion_count) == 3U);
+
+    /* A modal sheet owns the key press until it is dismissed. */
+    s_modal_sheet_active = true;
+    assert(app_manager_navigation_submit_system_op(
+               APP_MANAGER_NAV_SYSTEM_BACK,
+               _system_completion, &s_completion_count) == ESP_OK);
+    _run_all_posts();
+    assert(s_lifecycle_call_count == 1U);
+    assert(atomic_load(&s_completion_count) == 4U);
+    s_modal_sheet_active = false;
+
+    /* Home's root page never backs into App history. */
+    s_back_target = APP_MANAGER_LIFECYCLE_BACK_TARGET_APP;
+    s_back_source_app_id = APP_MANAGER_ID_HOME;
+    assert(app_manager_navigation_submit_system_op(
+               APP_MANAGER_NAV_SYSTEM_BACK,
+               _system_completion, &s_completion_count) == ESP_OK);
+    _run_all_posts();
+    assert(s_lifecycle_call_count == 1U);
+    assert(atomic_load(&s_completion_count) == 5U);
+
+    /* Home's sub-pages still navigate back normally. */
+    s_back_target = APP_MANAGER_LIFECYCLE_BACK_TARGET_PAGE;
+    s_back_source_app_id = APP_MANAGER_ID_HOME;
+    assert(app_manager_navigation_submit_system_op(
+               APP_MANAGER_NAV_SYSTEM_BACK,
+               _system_completion, &s_completion_count) == ESP_OK);
+    _run_all_posts();
+    assert(s_lifecycle_call_count == 2U);
+    assert(s_observed_request.operation == APP_MANAGER_NAV_OP_BACK);
+    assert(strcmp(s_observed_app_id, APP_MANAGER_ID_HOME) == 0);
+    assert(atomic_load(&s_completion_count) == 6U);
+}
+
 int main(void)
 {
     assert(app_manager_navigation_init() == ESP_OK);
@@ -1090,6 +1173,8 @@ int main(void)
     _test_ui_worker_rejected();
     _reset_observation();
     _test_system_command_serialization();
+    _reset_observation();
+    _test_system_back_rules();
     _reset_observation();
     _test_gesture_token_and_conditional_back();
     _reset_observation();

@@ -118,9 +118,9 @@ context 访问同一 Page state。页面成功释放后不得继续保存该指�
 - `APP_MANAGER_RESIDENT_EVICT_OLDEST_BACKGROUND`：淘汰最旧、非 pinned 的后台 App。
 
 `APP_MANAGER_APP_FLAG_PINNED` 阻止自动淘汰和普通后台清理。HOME 应标为 pinned；
-双击 HOME 打开系统任务切换器；单击 HOME 在任务切换器或控制中心可见时先关闭该
+默认双击 HOME 打开系统任务切换器，单击 HOME 在任务切换器或控制中心可见时先关闭该
 表面，否则按当前活跃 App 路由：Home 处于根页时进入应用目录；Home 处于子页或
-其他 App 活跃时回到 HOME 根页（见第 10.1 节）。需要释放
+其他 App 活跃时回到 HOME 根页；这些手势均可配置（见第 10.1 节）。需要释放
 其他后台 App 时提交 `APP_MANAGER_NAV_OP_CLEANUP_BACKGROUND`。
 
 ## 4. 静态 Registry 与 App-owned Routes
@@ -492,6 +492,12 @@ worker 从不执行它。持久化因此不归 app_manager：`volume` 这个 key
 它在 `audio_service_init()` 之后恢复、由工厂复位擦除；`main/app_runtime_control.c`
 只转调落定请求，因此表面仍然区分「拖动预览」与「已提交电平」，却不必知道电平存在何处。
 
+可配置按键动作使用独立可选字段 `app_manager_key_action_ops_t`。
+`main/app_runtime_control.c` 使用与控制中心相同的 `audio_service` 读取、持久化音量
+步进和静音调用填充它；音量或静音回调对为 NULL 时对应动作不受支持，在设置页动作选择
+器中显示为不可选。回调在 app-control worker 上运行且不得阻塞；音量持久化仍归
+`audio_service`。
+
 门禁与所有权套用任务切换器：捕获带在系统表面覆盖其上时仍保持可点击，按下时的就绪检查
 会拒绝任务切换器可见、转场进行中或 Screen 非 active 的拉取；不再用缓存的「切换器可见」
 标志隐藏捕获带。navigation begin 同步隐藏表面（取消过渡）；screen suspend 先暂停 Page，
@@ -669,20 +675,41 @@ typed ops 的 `pause` 和 `stop` 直接返回 `esp_err_t`；未提供的回调�
 
 ## 10. Screen Suspend、Resume 与 Deinit
 
-### 10.1 双击 HOME 与系统任务切换器
+### 10.1 可配置按键与系统任务切换器
 
-HOME 单击与双击由 app-control 在 350 ms 窗口内消歧：窗口内的第二次点击提交
-`APP_MANAGER_NAV_SYSTEM_TASK_SWITCHER_SHOW` 系统命令；窗口到期且没有第二次点击时
-解析单击动作：任务切换器可见时提交 `APP_MANAGER_NAV_SYSTEM_TASK_SWITCHER_SHOW`
-切换关闭（与被覆盖的控制中心同时可见时关闭位于上层的切换器），控制中心可见时提交
-`APP_MANAGER_NAV_SYSTEM_CONTROL_CENTER_SHOW` 切换关闭并播放退场动画，两者均不可见时按当前
-活跃 App 快照路由：Home 处于根页时提交 `RUN` 进入应用目录；Home 处于子页或其他
-App 活跃时提交 `OPEN_PAGE(home, root)`，快照不可用时不动作。这些动作都经统一 navigation gateway
-异步提交，且只有 worker 状态机决出唯一动作后才准入，因此导航 FIFO 中不会出现可被
-取消的先行命令。
-切换器已打开时再次双击会将其关闭并回到原前台任务。显示休眠或 standby 唤醒开始的
-HOME 序列只负责唤醒，不参与消歧；长按、POWER 关屏、standby 准备和 deinit 都取消
-待定窗口。worker 按窗口剩余时间缩短轮询等待，单击延迟不超过 350 ms 加一个轮询周期。
+每个逻辑按键（`APP_MANAGER_KEY_HOME`、`APP_MANAGER_KEY_POWER`）的单击、双击和长按
+各绑定一个 `app_manager_key_action_t`：`NONE`、`HOME_DEFAULT`、`BACK`、`CONTROL_CENTER`、
+`TASK_SWITCHER`、`SCREEN_TOGGLE`、`BRIGHTNESS_UP`、`BRIGHTNESS_DOWN`、`VOLUME_UP`、
+`VOLUME_DOWN`、`MUTE_TOGGLE`。默认值保持既有行为：HOME 单击 `HOME_DEFAULT`、双击
+`TASK_SWITCHER`、长按 `NONE`；POWER 单击 `SCREEN_TOGGLE`、双击和长按 `NONE`。
+`HOME_DEFAULT` 是情境相关的 HOME 单击动作：任务切换器可见时提交
+`APP_MANAGER_NAV_SYSTEM_TASK_SWITCHER_SHOW` 切换关闭（任务切换器位于被覆盖的控制中心
+之上）；控制中心可见时提交 `APP_MANAGER_NAV_SYSTEM_CONTROL_CENTER_SHOW` 切换关闭并播放
+退场动画；否则按活跃 App 快照路由：Home 根页提交 `RUN` 进入应用目录，Home 子页或
+其他 App 提交 `OPEN_PAGE(home, root)`，快照不可用时不动作。`BACK` 通过导航网关提交
+`APP_MANAGER_NAV_SYSTEM_BACK` 并遵循边缘返回规则：系统表面可见时只关闭可见的任务
+切换器或控制中心，页面模态 sheet 活跃时不动作，永远不从 Home 根页退入 App 历史，
+其余情况为当前 App 提交 `APP_MANAGER_NAV_OP_BACK`。首次开机的独占流程期间按键动作
+被抑制。
+
+绑定保存在 `keymap` 这一带版本的 NVS blob 中，由
+`app_manager_factory_reset_persisted_state()` 擦除；版本、长度或动作字节非法时恢复默认
+值，已知动作但当前构建缺少对应可选音频回调时按 `NONE` 加载。公共接口为
+`app_manager_key_binding_get()`、`app_manager_key_binding_set()`、
+`app_manager_key_binding_reset_defaults()` 和 `app_manager_key_action_is_supported()`；
+setter 立即更新原子快照并把 blob 写入排到 app-control worker。音频动作使用可选配置
+字段 `app_manager_key_action_ops_t`：音量通过 `get_volume`/`set_volume_persisted` 以
+10 个百分点步进（持久化仍归 `audio_service`），静音通过 `get_mute`/`set_mute` 切换。
+亮度在可用面板范围内按 10 个百分点步进，并走正常亮度持久化路径。
+
+同一按键的单击与双击仅在该键存在非 `NONE` 双击动作时由 app-control 在 350 ms 窗口内
+消歧：窗口内第二次点击执行双击动作，窗口到期执行单击动作；没有双击动作时单击立即
+执行。长按先取消待定窗口再执行自身动作。长按动作使面板休眠时，其尾随松手被消费且
+不再唤醒面板。显示休眠或 standby 唤醒开始的按键序列只恢复显示，不执行绑定的手势；
+standby 准备和 deinit 取消待定窗口。所有导航动作在 worker 状态机决出唯一动作后经统一
+navigation gateway 异步提交，因此导航 FIFO 中不会出现可被取消的先行命令。worker 按
+HOME 与 POWER 窗口截止时间的较小值缩短轮询等待，延迟单击不超过 350 ms 加一个轮询
+周期。
 
 最近任务是 App Manager 的系统级界面（`app_manager_task_switcher.c`），不属于任何
 App 或 Page：它在 LVGL Sys Layer 创建全屏表面，打开时原前台 App 保持运行且不收到
@@ -929,6 +956,7 @@ STOP 失败重试。应用和跨层宿主测试覆盖真实 Page 的 Screen、ob
 | `page_forward_transition` | Page 前进默认动画 |
 | `page_back_transition` | Page 返回默认动画 |
 | `control_center_ops` | 可选；控制中心服务桥，为 NULL 的回调隐藏其对应的磁贴或行 |
+| `key_action_ops` | 可选；可配置按键音量/静音动作的音频回调，缺失回调使对应动作不可选 |
 | `standby_supported` | 仅在产品支持 CPU 待机时为 true；false 表示只提供熄屏 |
 | `font_sizes` / `font_count` | 非 NULL 时必须为 `APP_THEME_FONT_MAX`（7）项，按角色顺序；`font_count` 同理 |
 | `max_resident_apps` | 驻留上限；0 使用 `CONFIG_APP_MANAGER_MAX_RESIDENT_APPS`，更大的值被拒绝 |

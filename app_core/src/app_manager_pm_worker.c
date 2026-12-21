@@ -6,6 +6,7 @@
 #endif
 
 #include "app_manager_display.h"
+#include "app_manager_keymap.h"
 #include "app_manager_pm_internal.h"
 #include "app_manager_pm_transition.h"
 #ifndef HOST_TEST
@@ -41,7 +42,12 @@ static void _control_discard_shutdown_pending(void)
                           memory_order_release);
     s_power_wake_click_pending = false;
     s_power_long_press_seen = false;
+    s_power_long_press_sleep_pending = false;
+    s_home_long_press_sleep_pending = false;
     s_home_worker_wake_generation = 0U;
+    atomic_store(&s_power_click_state, APP_MANAGER_HOME_CLICK_IDLE);
+    s_power_click_event_us = 0;
+    s_power_click_deadline_us = 0;
 }
 
 static esp_err_t _control_execute_input(const control_command_t *command)
@@ -109,6 +115,33 @@ static esp_err_t _control_execute_brightness(uint8_t brightness)
     return result;
 }
 
+void app_manager_control_adjust_brightness(int direction)
+{
+    const uint32_t span = UINT8_MAX - APP_MANAGER_SCREEN_BRIGHTNESS_MIN;
+    const uint32_t step = (span * 10U + 50U) / 100U;
+    uint8_t current = s_brightness;
+    if (current < APP_MANAGER_SCREEN_BRIGHTNESS_MIN)
+    {
+        current = APP_MANAGER_SCREEN_BRIGHTNESS_MIN;
+    }
+    uint8_t next = current;
+    if (direction > 0)
+    {
+        next = current >= UINT8_MAX - step ? UINT8_MAX :
+               (uint8_t)(current + step);
+    }
+    else if (direction < 0)
+    {
+        next = current <= APP_MANAGER_SCREEN_BRIGHTNESS_MIN + step ?
+               APP_MANAGER_SCREEN_BRIGHTNESS_MIN :
+               (uint8_t)(current - step);
+    }
+    if (next != s_brightness)
+    {
+        (void)_control_execute_brightness(next);
+    }
+}
+
 static esp_err_t _control_execute_timeout(
     const char *key, int32_t timeout_ms, int32_t *target)
 {
@@ -163,6 +196,9 @@ static esp_err_t _control_execute(const control_command_t *command)
         result = _control_execute_timeout(
                      NVS_KEY_STANDBY_TIMEOUT, command->data.timeout_ms,
                      &s_standby_timeout_ms);
+        break;
+    case CONTROL_SAVE_KEYMAP:
+        result = app_manager_keymap_save();
         break;
     case CONTROL_STANDBY_NOW:
         s_standby_now_requested = true;
@@ -230,6 +266,12 @@ static bool _control_process_pending_power(void)
         (void)app_manager_control_handle_input(APP_MANAGER_KEY_POWER,
                                                APP_MANAGER_KEY_EVENT_CLICK, 0U,
                                                esp_timer_get_time());
+    }
+    if ((events & POWER_PENDING_EVENT(APP_MANAGER_KEY_EVENT_LONG_PRESS)) != 0U)
+    {
+        (void)app_manager_control_handle_input(APP_MANAGER_KEY_POWER,
+                                               APP_MANAGER_KEY_EVENT_LONG_PRESS,
+                                               0U, esp_timer_get_time());
     }
     return true;
 }
@@ -471,6 +513,11 @@ void app_manager_control_task(void *arg)
             atomic_store(&s_home_click_state, APP_MANAGER_HOME_CLICK_IDLE);
             atomic_store(&s_home_click_generation, 0U);
             s_home_click_deadline_us = 0;
+            atomic_store(&s_power_click_state, APP_MANAGER_HOME_CLICK_IDLE);
+            s_power_click_event_us = 0;
+            s_power_click_deadline_us = 0;
+            s_power_long_press_sleep_pending = false;
+            s_home_long_press_sleep_pending = false;
             s_home_action_count = 0U;
             s_home_action_head = 0U;
             memset(s_home_action_fifo, 0, sizeof(s_home_action_fifo));

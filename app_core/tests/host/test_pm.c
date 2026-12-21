@@ -3,6 +3,7 @@
 #include "app_manager_config.h"
 #include "app_manager_charging.h"
 #include "../../src/app_manager_control.h"
+#include "../../src/app_manager_keymap.h"
 #include "../../src/app_manager_navigation.h"
 #include "../../src/app_manager_pm_internal.h"
 
@@ -38,6 +39,9 @@ static atomic_int s_ui_post_count;
 static atomic_int s_run_home_count;
 static atomic_int s_home_nav_recents_count;
 static atomic_int s_control_center_nav_count;
+static atomic_int s_back_nav_count;
+static int s_fake_volume;
+static bool s_fake_muted;
 static atomic_bool s_fail_ui_post;
 static atomic_bool s_defer_home_completion;
 static atomic_int s_deferred_home_count;
@@ -290,6 +294,41 @@ esp_err_t nv_storage_set_u32(const char *key, uint32_t value)
     return ESP_ERR_INVALID_ARG;
 }
 
+static bool s_nv_keymap_valid;
+static uint8_t s_nv_keymap[16];
+static size_t s_nv_keymap_size;
+
+esp_err_t nv_storage_set_blob(const char *key, const void *data, size_t len)
+{
+    if (strcmp(key, "keymap") != 0 || len > sizeof(s_nv_keymap))
+    {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (atomic_load(&s_fail_nv_write))
+    {
+        return ESP_FAIL;
+    }
+    memcpy(s_nv_keymap, data, len);
+    s_nv_keymap_size = len;
+    s_nv_keymap_valid = true;
+    return ESP_OK;
+}
+
+esp_err_t nv_storage_get_blob(const char *key, void *out, size_t *size)
+{
+    if (strcmp(key, "keymap") != 0 || !s_nv_keymap_valid)
+    {
+        return ESP_ERR_NOT_FOUND;
+    }
+    if (size == NULL || out == NULL || *size < s_nv_keymap_size)
+    {
+        return ESP_ERR_INVALID_SIZE;
+    }
+    memcpy(out, s_nv_keymap, s_nv_keymap_size);
+    *size = s_nv_keymap_size;
+    return ESP_OK;
+}
+
 esp_err_t app_manager_ui_post(void (*callback)(void *), void *arg)
 {
     atomic_fetch_add(&s_ui_post_count, 1);
@@ -347,6 +386,15 @@ esp_err_t app_manager_navigate_async(
         return ESP_ERR_NO_MEM;
     }
     assert(request != NULL);
+    if (request->operation == APP_MANAGER_NAV_OP_BACK)
+    {
+        atomic_fetch_add(&s_back_nav_count, 1);
+        if (completion != NULL)
+        {
+            completion(ESP_OK, context);
+        }
+        return ESP_OK;
+    }
     assert(request->operation == APP_MANAGER_NAV_OP_OPEN_PAGE);
     assert(request->app_id != NULL);
     assert(strcmp(request->app_id, APP_MANAGER_ID_HOME) == 0);
@@ -384,6 +432,10 @@ esp_err_t app_manager_navigation_submit_system_op(
     if (op == APP_MANAGER_NAV_SYSTEM_CONTROL_CENTER_SHOW)
     {
         atomic_fetch_add(&s_control_center_nav_count, 1);
+    }
+    else if (op == APP_MANAGER_NAV_SYSTEM_BACK)
+    {
+        atomic_fetch_add(&s_back_nav_count, 1);
     }
     else
     {
@@ -578,6 +630,49 @@ static uint32_t _home_click_fallback_count(void)
     return count;
 }
 
+static esp_err_t _fake_get_volume(uint8_t *percent)
+{
+    *percent = (uint8_t)s_fake_volume;
+    return ESP_OK;
+}
+
+static esp_err_t _fake_set_volume_persisted(uint8_t percent)
+{
+    s_fake_volume = percent;
+    return ESP_OK;
+}
+
+static esp_err_t _fake_get_mute(bool *muted)
+{
+    *muted = s_fake_muted;
+    return ESP_OK;
+}
+
+static esp_err_t _fake_set_mute(bool muted)
+{
+    s_fake_muted = muted;
+    return ESP_OK;
+}
+
+static void _wait_for_keymap_saved(void)
+{
+    for (int i = 0; i < CONTROL_TEST_WAIT_MS && !s_nv_keymap_valid; i++)
+    {
+        usleep(1000);
+    }
+    assert(s_nv_keymap_valid);
+}
+
+static void _power_click_active(void)
+{
+    s_input_callback(APP_MANAGER_KEY_POWER, APP_MANAGER_KEY_EVENT_DOWN,
+                     s_input_user_data);
+    s_input_callback(APP_MANAGER_KEY_POWER, APP_MANAGER_KEY_EVENT_UP,
+                     s_input_user_data);
+    s_input_callback(APP_MANAGER_KEY_POWER, APP_MANAGER_KEY_EVENT_CLICK,
+                     s_input_user_data);
+}
+
 static void _set_time_ms(int64_t milliseconds)
 {
     atomic_store(&g_host_time_us, milliseconds * 1000);
@@ -727,6 +822,7 @@ static void _reset_mocks(void)
     atomic_store(&g_host_time_us, 0);
     atomic_store(&g_host_task_switcher_visible, false);
     atomic_store(&g_host_control_center_visible, false);
+    atomic_store(&g_host_lifecycle_exclusive, false);
     atomic_store(&s_adapter_pause_count, 0);
     atomic_store(&s_adapter_resume_count, 0);
     atomic_store(&s_display_refresh_count, 0);
@@ -742,6 +838,9 @@ static void _reset_mocks(void)
     atomic_store(&s_run_home_count, 0);
     atomic_store(&s_home_nav_recents_count, 0);
     atomic_store(&s_control_center_nav_count, 0);
+    atomic_store(&s_back_nav_count, 0);
+    s_fake_volume = 50;
+    s_fake_muted = false;
     atomic_store(&s_defer_home_completion, false);
     atomic_store(&s_deferred_home_count, 0);
     s_deferred_home_completion = NULL;
@@ -774,6 +873,11 @@ static void _reset_mocks(void)
     s_nv_brightness_valid = false;
     s_nv_off_timeout_valid = false;
     s_nv_standby_timeout_valid = false;
+    s_nv_keymap_valid = false;
+    s_nv_keymap_size = 0U;
+    atomic_store(&s_power_click_state, APP_MANAGER_HOME_CLICK_IDLE);
+    s_power_click_event_us = 0;
+    s_power_click_deadline_us = 0;
     s_input_callback = NULL;
     s_input_user_data = NULL;
     atomic_store(&s_interleaved_touch_result, true);
@@ -2087,6 +2191,292 @@ int main(void)
            unsupported_standby_before);
     assert(app_manager_control_deinit() == ESP_OK);
     assert(!app_manager_pm_is_standby_supported());
+
+    /* Configurable key bindings: defaults, persistence and gesture mapping. */
+    _set_time_ms(0);
+    s_nv_keymap_valid = false;
+    s_nv_keymap_size = 0U;
+    atomic_store(&s_fail_nv_write, false);
+    atomic_store(&s_screen_suspended, false);
+    atomic_store(&s_adapter_sleeping, false);
+    atomic_store(&s_fail_screen_resume, false);
+    atomic_store(&s_block_screen_suspend, false);
+    app_manager_config_t key_config = no_standby;
+    key_config.key_action_ops =
+        (app_manager_key_action_ops_t)
+    {
+        .get_volume = _fake_get_volume,
+        .set_volume_persisted = _fake_set_volume_persisted,
+        .get_mute = _fake_get_mute,
+        .set_mute = _fake_set_mute,
+    };
+    app_manager_config_t no_audio_config = key_config;
+    memset(&no_audio_config.key_action_ops, 0,
+           sizeof(no_audio_config.key_action_ops));
+
+    assert(app_manager_control_init(&no_audio_config) == ESP_OK);
+    assert(app_manager_display_enable_startup_touch() == ESP_OK);
+    assert(app_manager_control_open_admission() == ESP_OK);
+    assert(!app_manager_key_action_is_supported(
+               APP_MANAGER_KEY_ACTION_VOLUME_UP));
+    assert(!app_manager_key_action_is_supported(
+               APP_MANAGER_KEY_ACTION_MUTE_TOGGLE));
+    assert(app_manager_key_binding_set(
+               APP_MANAGER_KEY_HOME, APP_MANAGER_KEY_GESTURE_SINGLE,
+               APP_MANAGER_KEY_ACTION_VOLUME_UP) == ESP_ERR_NOT_SUPPORTED);
+    app_manager_key_action_t bound = APP_MANAGER_KEY_ACTION_NONE;
+    assert(app_manager_key_binding_get(APP_MANAGER_KEY_HOME,
+                                       APP_MANAGER_KEY_GESTURE_SINGLE,
+                                       &bound) == ESP_OK);
+    assert(bound == APP_MANAGER_KEY_ACTION_HOME_DEFAULT);
+    assert(app_manager_key_binding_get(APP_MANAGER_KEY_HOME,
+                                       APP_MANAGER_KEY_GESTURE_DOUBLE,
+                                       &bound) == ESP_OK);
+    assert(bound == APP_MANAGER_KEY_ACTION_TASK_SWITCHER);
+    assert(app_manager_key_binding_get(APP_MANAGER_KEY_HOME,
+                                       APP_MANAGER_KEY_GESTURE_LONG,
+                                       &bound) == ESP_OK);
+    assert(bound == APP_MANAGER_KEY_ACTION_NONE);
+    assert(app_manager_key_binding_get(APP_MANAGER_KEY_POWER,
+                                       APP_MANAGER_KEY_GESTURE_SINGLE,
+                                       &bound) == ESP_OK);
+    assert(bound == APP_MANAGER_KEY_ACTION_SCREEN_TOGGLE);
+    assert(app_manager_key_binding_get(APP_MANAGER_KEY_POWER,
+                                       APP_MANAGER_KEY_GESTURE_DOUBLE,
+                                       &bound) == ESP_OK);
+    assert(bound == APP_MANAGER_KEY_ACTION_NONE);
+    assert(app_manager_key_binding_get(APP_MANAGER_KEY_POWER,
+                                       APP_MANAGER_KEY_GESTURE_LONG,
+                                       &bound) == ESP_OK);
+    assert(bound == APP_MANAGER_KEY_ACTION_NONE);
+    assert(app_manager_control_deinit() == ESP_OK);
+
+    assert(app_manager_control_init(&key_config) == ESP_OK);
+    assert(app_manager_display_enable_startup_touch() == ESP_OK);
+    assert(app_manager_control_open_admission() == ESP_OK);
+    assert(app_manager_key_action_is_supported(
+               APP_MANAGER_KEY_ACTION_VOLUME_UP));
+    assert(app_manager_key_action_is_supported(
+               APP_MANAGER_KEY_ACTION_MUTE_TOGGLE));
+    s_nv_keymap_valid = false;
+    s_nv_keymap_size = 0U;
+    assert(app_manager_key_binding_set(
+               APP_MANAGER_KEY_HOME, APP_MANAGER_KEY_GESTURE_SINGLE,
+               APP_MANAGER_KEY_ACTION_BRIGHTNESS_DOWN) == ESP_OK);
+    _wait_for_keymap_saved();
+    assert(s_nv_keymap[0] == APP_MANAGER_KEYMAP_BLOB_VERSION);
+    assert(s_nv_keymap[1] == APP_MANAGER_KEY_ACTION_BRIGHTNESS_DOWN);
+    assert(app_manager_key_binding_get(APP_MANAGER_KEY_HOME,
+                                       APP_MANAGER_KEY_GESTURE_SINGLE,
+                                       &bound) == ESP_OK);
+    assert(bound == APP_MANAGER_KEY_ACTION_BRIGHTNESS_DOWN);
+
+    assert(app_manager_key_binding_set(
+               APP_MANAGER_KEY_HOME, APP_MANAGER_KEY_GESTURE_SINGLE,
+               APP_MANAGER_KEY_ACTION_HOME_DEFAULT) == ESP_OK);
+    assert(app_manager_key_binding_set(
+               APP_MANAGER_KEY_POWER, APP_MANAGER_KEY_GESTURE_SINGLE,
+               APP_MANAGER_KEY_ACTION_BRIGHTNESS_UP) == ESP_OK);
+    assert(app_manager_key_binding_set(
+               APP_MANAGER_KEY_POWER, APP_MANAGER_KEY_GESTURE_DOUBLE,
+               APP_MANAGER_KEY_ACTION_CONTROL_CENTER) == ESP_OK);
+    assert(app_manager_key_binding_set(
+               APP_MANAGER_KEY_POWER, APP_MANAGER_KEY_GESTURE_LONG,
+               APP_MANAGER_KEY_ACTION_MUTE_TOGGLE) == ESP_OK);
+    assert(app_manager_key_binding_set(
+               APP_MANAGER_KEY_HOME, APP_MANAGER_KEY_GESTURE_LONG,
+               APP_MANAGER_KEY_ACTION_SCREEN_TOGGLE) == ESP_OK);
+
+    const int brightness_before =
+        atomic_load(&s_hardware_brightness);
+    const int center_before = atomic_load(&s_control_center_nav_count);
+    _set_time_ms(1000);
+    _power_click_active();
+    usleep(50000);
+    assert(atomic_load(&s_hardware_brightness) == brightness_before);
+    assert(atomic_load(&s_control_center_nav_count) == center_before);
+    _set_time_ms(1360);
+    for (int i = 0; i < CONTROL_TEST_WAIT_MS &&
+            atomic_load(&s_hardware_brightness) == brightness_before; i++)
+    {
+        usleep(1000);
+    }
+    assert(atomic_load(&s_hardware_brightness) != brightness_before);
+    assert(atomic_load(&s_control_center_nav_count) == center_before);
+
+    const int brightness_before_double =
+        atomic_load(&s_hardware_brightness);
+    _set_time_ms(2000);
+    _power_click_active();
+    usleep(20000);
+    _set_time_ms(2100);
+    _power_click_active();
+    usleep(50000);
+    assert(atomic_load(&s_control_center_nav_count) == center_before + 1);
+    assert(atomic_load(&s_hardware_brightness) == brightness_before_double);
+
+    const bool muted_before = s_fake_muted;
+    _set_time_ms(3000);
+    s_input_callback(APP_MANAGER_KEY_POWER, APP_MANAGER_KEY_EVENT_LONG_PRESS,
+                     s_input_user_data);
+    usleep(50000);
+    assert(s_fake_muted == !muted_before);
+
+    assert(app_manager_key_binding_set(
+               APP_MANAGER_KEY_POWER, APP_MANAGER_KEY_GESTURE_LONG,
+               APP_MANAGER_KEY_ACTION_VOLUME_UP) == ESP_OK);
+    const int volume_before = s_fake_volume;
+    _set_time_ms(4000);
+    s_input_callback(APP_MANAGER_KEY_POWER, APP_MANAGER_KEY_EVENT_LONG_PRESS,
+                     s_input_user_data);
+    usleep(50000);
+    assert(s_fake_volume == (volume_before > 90 ? 100 : volume_before + 10));
+
+    /* Long press bound to SCREEN_TOGGLE sleeps the panel; the next power
+     * gesture only wakes and never runs the bound single-click action. */
+    assert(app_manager_key_binding_set(
+               APP_MANAGER_KEY_POWER, APP_MANAGER_KEY_GESTURE_LONG,
+               APP_MANAGER_KEY_ACTION_SCREEN_TOGGLE) == ESP_OK);
+    _set_time_ms(5000);
+    s_input_callback(APP_MANAGER_KEY_POWER, APP_MANAGER_KEY_EVENT_DOWN,
+                     s_input_user_data);
+    s_input_callback(APP_MANAGER_KEY_POWER, APP_MANAGER_KEY_EVENT_LONG_PRESS,
+                     s_input_user_data);
+    wait_for_state(APP_MANAGER_PM_SCREEN_OFF);
+    /* The release of the same long press must not wake the panel. */
+    s_input_callback(APP_MANAGER_KEY_POWER, APP_MANAGER_KEY_EVENT_UP,
+                     s_input_user_data);
+    usleep(50000);
+    assert(app_manager_pm_get_state() == APP_MANAGER_PM_SCREEN_OFF);
+    const uint8_t brightness_before_wake =
+        app_manager_screen_get_brightness();
+    _set_time_ms(5500);
+    _power_click_active();
+    wait_for_state(APP_MANAGER_PM_ACTIVE);
+    assert(app_manager_screen_get_brightness() == brightness_before_wake);
+
+    /* The same long-press/release rule applies to HOME. */
+    _set_time_ms(5600);
+    s_input_callback(APP_MANAGER_KEY_HOME, APP_MANAGER_KEY_EVENT_DOWN,
+                     s_input_user_data);
+    s_input_callback(APP_MANAGER_KEY_HOME, APP_MANAGER_KEY_EVENT_LONG_PRESS,
+                     s_input_user_data);
+    wait_for_state(APP_MANAGER_PM_SCREEN_OFF);
+    s_input_callback(APP_MANAGER_KEY_HOME, APP_MANAGER_KEY_EVENT_UP,
+                     s_input_user_data);
+    usleep(50000);
+    assert(app_manager_pm_get_state() == APP_MANAGER_PM_SCREEN_OFF);
+    _set_time_ms(5700);
+    _home_click_active();
+    wait_for_state(APP_MANAGER_PM_ACTIVE);
+
+    /* A long press that started while asleep wakes only and never runs the
+     * bound long-press action. */
+    assert(app_manager_pm_request_screen_off() == ESP_OK);
+    wait_for_state(APP_MANAGER_PM_SCREEN_OFF);
+    _set_time_ms(5800);
+    s_input_callback(APP_MANAGER_KEY_POWER, APP_MANAGER_KEY_EVENT_DOWN,
+                     s_input_user_data);
+    s_input_callback(APP_MANAGER_KEY_POWER, APP_MANAGER_KEY_EVENT_LONG_PRESS,
+                     s_input_user_data);
+    usleep(100000);
+    assert(app_manager_pm_get_state() == APP_MANAGER_PM_ACTIVE);
+
+    /* Pressing two different keys inside one window never pairs into a
+     * double click. */
+    assert(app_manager_key_binding_set(
+               APP_MANAGER_KEY_HOME, APP_MANAGER_KEY_GESTURE_DOUBLE,
+               APP_MANAGER_KEY_ACTION_BACK) == ESP_OK);
+    const int back_before = atomic_load(&s_back_nav_count);
+    const int center_before_cross = atomic_load(&s_control_center_nav_count);
+    _set_time_ms(6000);
+    _home_click_active();
+    usleep(20000);
+    _set_time_ms(6100);
+    _power_click_active();
+    usleep(50000);
+    assert(atomic_load(&s_back_nav_count) == back_before);
+    assert(atomic_load(&s_control_center_nav_count) == center_before_cross);
+    _set_time_ms(6600);
+    _home_click_active();
+    usleep(20000);
+    _set_time_ms(6700);
+    _home_click_active();
+    usleep(50000);
+    assert(atomic_load(&s_back_nav_count) == back_before + 1);
+
+    /* Long-press and direct double-click dispatch obey the exclusive flow. */
+    atomic_store(&g_host_lifecycle_exclusive, true);
+    const int center_before_exclusive =
+        atomic_load(&s_control_center_nav_count);
+    _set_time_ms(7000);
+    s_input_callback(APP_MANAGER_KEY_HOME, APP_MANAGER_KEY_EVENT_LONG_PRESS,
+                     s_input_user_data);
+    usleep(50000);
+    assert(app_manager_pm_get_state() == APP_MANAGER_PM_ACTIVE);
+    s_input_callback(APP_MANAGER_KEY_POWER, APP_MANAGER_KEY_EVENT_DOUBLE_CLICK,
+                     s_input_user_data);
+    usleep(50000);
+    assert(atomic_load(&s_control_center_nav_count) ==
+           center_before_exclusive);
+    atomic_store(&g_host_lifecycle_exclusive, false);
+
+    /* Persisted bindings survive a reinitialization; an invalid blob falls
+     * back to defaults. */
+    assert(app_manager_key_binding_set(
+               APP_MANAGER_KEY_HOME, APP_MANAGER_KEY_GESTURE_SINGLE,
+               APP_MANAGER_KEY_ACTION_BRIGHTNESS_DOWN) == ESP_OK);
+    usleep(50000);
+    assert(app_manager_control_deinit() == ESP_OK);
+    assert(app_manager_control_init(&key_config) == ESP_OK);
+    assert(app_manager_display_enable_startup_touch() == ESP_OK);
+    assert(app_manager_control_open_admission() == ESP_OK);
+    assert(app_manager_key_binding_get(APP_MANAGER_KEY_HOME,
+                                       APP_MANAGER_KEY_GESTURE_SINGLE,
+                                       &bound) == ESP_OK);
+    assert(bound == APP_MANAGER_KEY_ACTION_BRIGHTNESS_DOWN);
+    assert(app_manager_control_deinit() == ESP_OK);
+
+    s_nv_keymap_valid = true;
+    s_nv_keymap_size = APP_MANAGER_KEYMAP_BLOB_SIZE;
+    s_nv_keymap[0] = APP_MANAGER_KEYMAP_BLOB_VERSION + 1U;
+    assert(app_manager_control_init(&key_config) == ESP_OK);
+    assert(app_manager_display_enable_startup_touch() == ESP_OK);
+    assert(app_manager_control_open_admission() == ESP_OK);
+    assert(app_manager_key_binding_get(APP_MANAGER_KEY_HOME,
+                                       APP_MANAGER_KEY_GESTURE_SINGLE,
+                                       &bound) == ESP_OK);
+    assert(bound == APP_MANAGER_KEY_ACTION_HOME_DEFAULT);
+    assert(app_manager_key_binding_reset_defaults() == ESP_OK);
+    assert(app_manager_control_deinit() == ESP_OK);
+
+    /* A persisted audio action is coerced to NONE when the build has no
+     * audio callbacks, and loads unchanged when the callbacks exist. */
+    memset(s_nv_keymap, 0, sizeof(s_nv_keymap));
+    s_nv_keymap_valid = true;
+    s_nv_keymap_size = APP_MANAGER_KEYMAP_BLOB_SIZE;
+    s_nv_keymap[0] = APP_MANAGER_KEYMAP_BLOB_VERSION;
+    s_nv_keymap[1U + (size_t)APP_MANAGER_KEY_POWER *
+                APP_MANAGER_KEY_GESTURE_COUNT +
+                APP_MANAGER_KEY_GESTURE_SINGLE] =
+                    APP_MANAGER_KEY_ACTION_VOLUME_UP;
+    assert(app_manager_control_init(&no_audio_config) == ESP_OK);
+    assert(app_manager_display_enable_startup_touch() == ESP_OK);
+    assert(app_manager_control_open_admission() == ESP_OK);
+    assert(app_manager_key_binding_get(APP_MANAGER_KEY_POWER,
+                                       APP_MANAGER_KEY_GESTURE_SINGLE,
+                                       &bound) == ESP_OK);
+    assert(bound == APP_MANAGER_KEY_ACTION_NONE);
+    assert(app_manager_control_deinit() == ESP_OK);
+
+    assert(app_manager_control_init(&key_config) == ESP_OK);
+    assert(app_manager_display_enable_startup_touch() == ESP_OK);
+    assert(app_manager_control_open_admission() == ESP_OK);
+    assert(app_manager_key_binding_get(APP_MANAGER_KEY_POWER,
+                                       APP_MANAGER_KEY_GESTURE_SINGLE,
+                                       &bound) == ESP_OK);
+    assert(bound == APP_MANAGER_KEY_ACTION_VOLUME_UP);
+    assert(app_manager_control_deinit() == ESP_OK);
 
     puts("app-control production-core tests passed");
     return 0;

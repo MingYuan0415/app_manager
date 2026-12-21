@@ -17,6 +17,7 @@ esp_err_t app_manager_factory_reset_persisted_state(void)
         NVS_KEY_DIM_TIMEOUT,
         NVS_KEY_OFF_TIMEOUT,
         NVS_KEY_STANDBY_TIMEOUT,
+        NVS_KEY_KEYMAP,
     };
 
     for (size_t i = 0U; i < sizeof(keys) / sizeof(keys[0]); ++i)

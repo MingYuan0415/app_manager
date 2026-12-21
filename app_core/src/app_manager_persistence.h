@@ -9,5 +9,6 @@
 #define NVS_KEY_OFF_TIMEOUT     "pm_timeout"
 /** @brief NVS key storing the standby delay. */
 #define NVS_KEY_STANDBY_TIMEOUT "pm_stby_dly"
+#define NVS_KEY_KEYMAP          "keymap"
 
 #endif /* __APP_MANAGER_PERSISTENCE_H__ */

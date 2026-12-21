@@ -11,6 +11,7 @@
 #include "app_manager.h"
 #include "app_manager_control.h"
 #include "app_manager_display.h"
+#include "app_manager_keymap.h"
 #include "app_manager_pm_internal.h"
 #ifndef HOST_TEST
     #include "esp_timer.h"
@@ -81,11 +82,16 @@ static bool s_input_registered;
 static atomic_flag s_deinit_busy = ATOMIC_FLAG_INIT;
 bool s_power_wake_click_pending;
 bool s_power_long_press_seen;
+bool s_power_long_press_sleep_pending;
+bool s_home_long_press_sleep_pending;
 uint32_t s_home_worker_wake_generation;
 atomic_uint s_home_click_state;
 atomic_uint s_home_click_generation;
 int64_t s_home_click_event_us;
 int64_t s_home_click_deadline_us;
+atomic_uint s_power_click_state;
+int64_t s_power_click_event_us;
+int64_t s_power_click_deadline_us;
 atomic_flag s_home_click_fallback_lock = ATOMIC_FLAG_INIT;
 app_manager_home_click_record_t
 s_home_click_fallback[APP_MANAGER_HOME_CLICK_FALLBACK_DEPTH];
@@ -328,6 +334,11 @@ static void _control_reset_runtime_state(void)
     atomic_store(&s_home_click_generation, 0U);
     s_home_click_event_us = 0;
     s_home_click_deadline_us = 0;
+    atomic_store(&s_power_click_state, APP_MANAGER_HOME_CLICK_IDLE);
+    s_power_click_event_us = 0;
+    s_power_click_deadline_us = 0;
+    s_power_long_press_sleep_pending = false;
+    s_home_long_press_sleep_pending = false;
     s_home_click_fallback_head = 0U;
     s_home_click_fallback_count = 0U;
     atomic_store(&s_home_click_fallback_epoch, 0U);
@@ -400,6 +411,8 @@ esp_err_t app_manager_control_init(const app_manager_config_t *config)
     }
 
     _control_load_settings();
+    app_manager_keymap_init(&config->key_action_ops);
+    app_manager_keymap_load();
     _control_reset_runtime_state();
     esp_err_t result = _control_start_task();
     if (result != ESP_OK)
@@ -566,8 +579,11 @@ static void _control_clear_runtime(void)
     atomic_store(&s_control_admitted, false);
     atomic_fetch_add(&s_touch_generation, 1U);
     _app_manager_control_clear_brightness_preview();
+    app_manager_keymap_deinit();
     s_power_wake_click_pending = false;
     s_power_long_press_seen = false;
+    s_power_long_press_sleep_pending = false;
+    s_home_long_press_sleep_pending = false;
     atomic_store(&s_lifecycle_state, CONTROL_UNINITIALIZED);
 }
 

@@ -50,6 +50,9 @@ extern atomic_bool g_host_task_switcher_visible;
 /** @brief Host-controlled control-center visibility for HOME routing. */
 extern atomic_bool g_host_control_center_visible;
 
+/** @brief Host-controlled exclusive-flow flag for PM key dispatch. */
+extern atomic_bool g_host_lifecycle_exclusive;
+
 /** @brief Report the host-controlled task-switcher visibility. */
 bool app_manager_task_switcher_is_visible(void);
 
@@ -76,5 +79,11 @@ esp_err_t nv_storage_set_u32(const char *key, uint32_t value);
 
 /** @brief Read a 32-bit value from the fake NVS port. */
 esp_err_t nv_storage_get_u32(const char *key, uint32_t *value);
+
+/** @brief Store a blob in the fake NVS port. */
+esp_err_t nv_storage_set_blob(const char *key, const void *data, size_t len);
+
+/** @brief Read a blob from the fake NVS port. */
+esp_err_t nv_storage_get_blob(const char *key, void *out, size_t *size);
 
 #endif /* __HOST_CONTROL_PORT_H__ */

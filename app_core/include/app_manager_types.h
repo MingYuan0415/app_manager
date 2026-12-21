@@ -343,6 +343,7 @@ typedef enum
 {
     APP_MANAGER_KEY_HOME = 0, /**< Home/navigation key. */
     APP_MANAGER_KEY_POWER,    /**< Power/screen key. */
+    APP_MANAGER_KEY_COUNT,    /**< Number of logical keys; not a key. */
 } app_manager_key_t;
 
 /** @brief Logical key events accepted by the application manager. */
@@ -354,6 +355,33 @@ typedef enum
     APP_MANAGER_KEY_EVENT_LONG_PRESS, /**< Long-press threshold reached. */
     APP_MANAGER_KEY_EVENT_DOUBLE_CLICK, /**< Completed double click. */
 } app_manager_key_event_t;
+
+/** @brief Gestures that can be bound to one logical key. */
+typedef enum
+{
+    APP_MANAGER_KEY_GESTURE_SINGLE = 0, /**< One short click. */
+    APP_MANAGER_KEY_GESTURE_DOUBLE,     /**< Two clicks inside the window. */
+    APP_MANAGER_KEY_GESTURE_LONG,       /**< Long-press threshold reached. */
+    APP_MANAGER_KEY_GESTURE_COUNT,      /**< Number of gestures; not a value. */
+} app_manager_key_gesture_t;
+
+/** @brief System actions selectable for a key gesture. */
+typedef enum
+{
+    APP_MANAGER_KEY_ACTION_NONE = 0, /**< Do nothing. */
+    /** Contextual home action: close surfaces, return to Home, or open menu. */
+    APP_MANAGER_KEY_ACTION_HOME_DEFAULT,
+    APP_MANAGER_KEY_ACTION_BACK,               /**< Navigate back. */
+    APP_MANAGER_KEY_ACTION_CONTROL_CENTER,     /**< Show or hide control center. */
+    APP_MANAGER_KEY_ACTION_TASK_SWITCHER,      /**< Show or hide task switcher. */
+    APP_MANAGER_KEY_ACTION_SCREEN_TOGGLE,      /**< Turn the screen off while awake. */
+    APP_MANAGER_KEY_ACTION_BRIGHTNESS_UP,      /**< Increase brightness by 10%. */
+    APP_MANAGER_KEY_ACTION_BRIGHTNESS_DOWN,    /**< Decrease brightness by 10%. */
+    APP_MANAGER_KEY_ACTION_VOLUME_UP,          /**< Increase volume by 10%. */
+    APP_MANAGER_KEY_ACTION_VOLUME_DOWN,        /**< Decrease volume by 10%. */
+    APP_MANAGER_KEY_ACTION_MUTE_TOGGLE,        /**< Toggle speaker mute. */
+    APP_MANAGER_KEY_ACTION_COUNT,              /**< Number of actions; not a value. */
+} app_manager_key_action_t;
 
 /* ── Screen control ops (app_manager bridges bsp_hal internally) ── */
 
@@ -462,6 +490,24 @@ typedef struct app_manager_control_center_ops
     esp_err_t (*get_mute)(bool *muted); /**< Read speaker mute independently of volume. */
     esp_err_t (*set_mute)(bool muted); /**< Change speaker mute without changing the level. */
 } app_manager_control_center_ops_t;
+
+/**
+ * @brief Optional audio-service bridge for configurable key actions.
+ *
+ * A NULL callback makes the actions it serves unsupported. Volume and mute
+ * actions run on the application-control worker and must not block.
+ */
+typedef struct app_manager_key_action_ops
+{
+    /** Read the speaker volume in percent, or return an error. */
+    esp_err_t (*get_volume)(uint8_t *percent);
+    /** Apply and persist a speaker volume in percent, 0 through 100. */
+    esp_err_t (*set_volume_persisted)(uint8_t percent);
+    /** Read speaker mute independently of volume. */
+    esp_err_t (*get_mute)(bool *muted);
+    /** Change speaker mute without changing the level. */
+    esp_err_t (*set_mute)(bool muted);
+} app_manager_key_action_ops_t;
 
 /* ── UI dispatcher function type (returns ESP_ERR_NO_MEM when the mailbox is full) ── */
 

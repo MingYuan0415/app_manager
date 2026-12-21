@@ -319,6 +319,20 @@ static bool _back_gesture_system_modal_at(const lv_point_t *point)
     return sys != NULL && _back_gesture_modal_sheet_in_layer(sys, point);
 }
 
+bool app_manager_back_gesture_modal_sheet_active(void)
+{
+    if (s_gesture.display == NULL)
+    {
+        return false;
+    }
+    const lv_point_t center =
+    {
+        .x = lv_display_get_horizontal_resolution(s_gesture.display) / 2,
+        .y = lv_display_get_vertical_resolution(s_gesture.display) / 2,
+    };
+    return _back_gesture_modal_sheet_at(&center);
+}
+
 static bool _back_gesture_overlay_visible(
     app_manager_back_gesture_overlay_t *target)
 {

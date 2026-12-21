@@ -66,6 +66,13 @@ void app_manager_back_gesture_screen_resume(void);
  */
 int32_t app_manager_back_gesture_edge_width(void);
 
+/**
+ * @brief Report whether a modal sheet covers the active display.
+ * @return true when a flagged modal barrier is hit-tested on the display.
+ * @note Call only from the UI worker.
+ */
+bool app_manager_back_gesture_modal_sheet_active(void);
+
 #ifdef __cplusplus
 }
 #endif

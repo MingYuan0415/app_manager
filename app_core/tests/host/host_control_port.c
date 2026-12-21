@@ -96,6 +96,7 @@ int64_t esp_timer_get_time(void)
 
 atomic_bool g_host_task_switcher_visible;
 atomic_bool g_host_control_center_visible;
+atomic_bool g_host_lifecycle_exclusive;
 
 bool app_manager_task_switcher_is_visible(void)
 {
@@ -109,7 +110,7 @@ bool app_manager_control_center_is_visible(void)
 
 bool app_manager_lifecycle_exclusive(void)
 {
-    return false;
+    return atomic_load(&g_host_lifecycle_exclusive);
 }
 
 bool app_manager_lifecycle_active_is_home_snapshot(bool *valid)

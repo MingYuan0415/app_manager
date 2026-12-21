@@ -190,6 +190,11 @@ void app_manager_back_gesture_navigation_begin(void)
 {
 }
 
+bool app_manager_back_gesture_modal_sheet_active(void)
+{
+    return false;
+}
+
 void app_manager_back_gesture_navigation_settled(void)
 {
 }

@@ -316,6 +316,54 @@ static void _navigation_clear_all_home_complete(esp_err_t result,
     _navigation_complete(result, command);
 }
 
+static void _navigation_execute_system_back(navigation_command_t *command)
+{
+    if (app_manager_task_switcher_is_visible())
+    {
+        app_manager_task_switcher_navigation_begin();
+        _navigation_complete(ESP_OK, command);
+        return;
+    }
+    if (app_manager_control_center_is_visible())
+    {
+        _navigation_complete(app_manager_control_center_hide(), command);
+        return;
+    }
+    if (app_manager_back_gesture_modal_sheet_active())
+    {
+        _navigation_complete(ESP_OK, command);
+        return;
+    }
+
+    const char *source_app_id = NULL;
+    const app_manager_lifecycle_back_target_t target =
+        app_manager_lifecycle_back_target(&source_app_id);
+    const bool home = source_app_id != NULL &&
+                      strcmp(source_app_id, APP_MANAGER_ID_HOME) == 0;
+    if (target == APP_MANAGER_LIFECYCLE_BACK_TARGET_NONE ||
+            source_app_id == NULL ||
+            (home && target != APP_MANAGER_LIFECYCLE_BACK_TARGET_PAGE))
+    {
+        _navigation_complete(ESP_OK, command);
+        return;
+    }
+    const app_manager_nav_request_t request =
+    {
+        .operation = APP_MANAGER_NAV_OP_BACK,
+        .app_id = source_app_id,
+        .transition =
+        {
+            .effect = APP_MANAGER_TRANSITION_DEFAULT,
+        },
+    };
+    const esp_err_t result = app_manager_lifecycle_navigate(
+                                 &request, _navigation_complete, command);
+    if (result != ESP_OK)
+    {
+        _navigation_complete(result, command);
+    }
+}
+
 static void _navigation_execute_clear_all(navigation_command_t *command)
 {
     /* Foreground Home, then stop every eligible task inside the same
@@ -393,6 +441,11 @@ static void _navigation_execute(void *context)
     {
         system_result = app_manager_control_center_show();
         _navigation_complete(system_result, command);
+        return;
+    }
+    if (command->system_op == APP_MANAGER_NAV_SYSTEM_BACK)
+    {
+        _navigation_execute_system_back(command);
         return;
     }
     if (!command->keep_switcher_alive)

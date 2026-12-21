@@ -1317,6 +1317,18 @@ static bool _app_adapter_config_equal(const app_manager_config_t *config)
            active->control_center_ops.set_volume &&
            config->control_center_ops.set_volume_persisted ==
            active->control_center_ops.set_volume_persisted &&
+           config->control_center_ops.get_mute ==
+           active->control_center_ops.get_mute &&
+           config->control_center_ops.set_mute ==
+           active->control_center_ops.set_mute &&
+           config->key_action_ops.get_volume ==
+           active->key_action_ops.get_volume &&
+           config->key_action_ops.set_volume_persisted ==
+           active->key_action_ops.set_volume_persisted &&
+           config->key_action_ops.get_mute ==
+           active->key_action_ops.get_mute &&
+           config->key_action_ops.set_mute ==
+           active->key_action_ops.set_mute &&
            config->max_resident_apps == active->max_resident_apps &&
            config->resident_policy == active->resident_policy &&
            _app_adapter_transition_equal(&config->app_forward_transition,

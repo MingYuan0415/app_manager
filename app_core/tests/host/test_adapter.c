@@ -459,6 +459,42 @@ static bsp_display_port_t s_display_port =
     },
 };
 
+static esp_err_t _key_get_volume(uint8_t *percent)
+{
+    if (percent != NULL)
+    {
+        *percent = 0U;
+    }
+    return ESP_OK;
+}
+
+static esp_err_t _key_set_volume(uint8_t percent)
+{
+    (void)percent;
+    return ESP_OK;
+}
+
+static esp_err_t _key_get_mute(bool *muted)
+{
+    if (muted != NULL)
+    {
+        *muted = false;
+    }
+    return ESP_OK;
+}
+
+static esp_err_t _key_set_mute(bool muted)
+{
+    (void)muted;
+    return ESP_OK;
+}
+
+static esp_err_t _key_set_mute_alt(bool muted)
+{
+    (void)muted;
+    return ESP_OK;
+}
+
 static app_manager_config_t _make_config(void)
 {
     app_manager_config_t config =
@@ -487,6 +523,12 @@ static app_manager_config_t _make_config(void)
             .cancel_standby = _standby_request,
         },
         .standby_supported = true,
+        .key_action_ops = {
+            .get_volume = _key_get_volume,
+            .set_volume_persisted = _key_set_volume,
+            .get_mute = _key_get_mute,
+            .set_mute = _key_set_mute,
+        },
         .control_task_priority = 5U,
     };
     return config;
@@ -1790,6 +1832,13 @@ static void _test_invalid_config_and_ready_state(void)
     ++config.control_task_priority;
     CHECK(app_manager_init(&config) == ESP_ERR_INVALID_STATE);
     --config.control_task_priority;
+    config.key_action_ops.set_mute = _key_set_mute_alt;
+    CHECK(app_manager_init(&config) == ESP_ERR_INVALID_STATE);
+    config.key_action_ops.set_mute = _key_set_mute;
+    config.control_center_ops.get_mute = _key_get_mute;
+    CHECK(app_manager_init(&config) == ESP_ERR_INVALID_STATE);
+    config.control_center_ops.get_mute = NULL;
+    CHECK(app_manager_init(&config) == ESP_OK);
     CHECK(app_manager_deinit() == ESP_OK);
     _check_clean_state();
 }

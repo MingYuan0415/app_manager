@@ -359,6 +359,43 @@ esp_err_t app_manager_factory_reset_persisted_state(void);
 esp_err_t app_manager_input_inject(app_manager_key_t key,
                                    app_manager_key_event_t event);
 
+/**
+ * @brief Read the action bound to one key gesture.
+ * @param key is the logical key.
+ * @param gesture is the gesture slot.
+ * @param action receives the configured action.
+ * @return ESP_OK on success, otherwise an argument error.
+ */
+esp_err_t app_manager_key_binding_get(app_manager_key_t key,
+                                      app_manager_key_gesture_t gesture,
+                                      app_manager_key_action_t *action);
+/**
+ * @brief Bind one action to a key gesture and persist it asynchronously.
+ *
+ * The binding takes effect immediately; the store runs on the app-control
+ * task. Safe from the UI worker.
+ *
+ * @param key is the logical key.
+ * @param gesture is the gesture slot.
+ * @param action is the desired action; unsupported actions are rejected.
+ * @return ESP_OK when accepted, ESP_ERR_NOT_SUPPORTED for an unavailable
+ *         action, or an argument/queue error.
+ */
+esp_err_t app_manager_key_binding_set(app_manager_key_t key,
+                                      app_manager_key_gesture_t gesture,
+                                      app_manager_key_action_t action);
+/**
+ * @brief Restore both keys to their default bindings and persist them.
+ * @return ESP_OK when accepted, otherwise an argument/queue error.
+ */
+esp_err_t app_manager_key_binding_reset_defaults(void);
+/**
+ * @brief Report whether an action can currently be bound.
+ * @param action is the action to test.
+ * @return true when the action is valid and its dependencies are installed.
+ */
+bool app_manager_key_action_is_supported(app_manager_key_action_t action);
+
 /* ── PM ── */
 
 /**

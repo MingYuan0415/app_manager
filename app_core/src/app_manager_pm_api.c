@@ -162,6 +162,10 @@ esp_err_t app_manager_input_inject(app_manager_key_t key,
         .type = CONTROL_INPUT,
         .data.input = {.key = key, .event = event},
     };
+    if (event == APP_MANAGER_KEY_EVENT_CLICK)
+    {
+        command.data.input.event_us = esp_timer_get_time();
+    }
 
     if (key == APP_MANAGER_KEY_HOME)
     {
@@ -368,6 +372,8 @@ bool app_manager_pm_standby_prepare_guard(void)
                                        memory_order_acquire) &&
                  !_app_manager_control_home_wake_is_pending() &&
                  atomic_load(&s_home_click_state) ==
+                 APP_MANAGER_HOME_CLICK_IDLE &&
+                 atomic_load(&s_power_click_state) ==
                  APP_MANAGER_HOME_CLICK_IDLE;
     app_manager_control_access_end();
     return clear;

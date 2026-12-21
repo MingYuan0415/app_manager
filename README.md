@@ -145,11 +145,12 @@ When `app_manager_config_t.max_resident_apps` is 0,
   background App.
 
 `APP_MANAGER_APP_FLAG_PINNED` prevents automatic eviction and ordinary
-background cleanup. HOME should be marked pinned; double-clicking HOME opens the
-system task switcher; a single HOME click first closes the task switcher or
-control center when that surface is visible, otherwise it routes by the current
-active App: on Home's root page enter the app directory; on a Home sub-page, or
-in any other App, return to the HOME root page (see section 10.1). To release other background Apps, submit
+background cleanup. HOME should be marked pinned; by default double-clicking
+HOME opens the system task switcher and a single HOME click first closes the
+task switcher or control center when that surface is visible, otherwise it
+routes by the current active App: on Home's root page enter the app directory;
+on a Home sub-page, or in any other App, return to the HOME root page. Both
+gestures are configurable (see section 10.1). To release other background Apps, submit
 `APP_MANAGER_NAV_OP_CLEANUP_BACKGROUND`.
 
 ## 4. Static Registry and App-owned Routes
@@ -638,6 +639,14 @@ restores it after `audio_service_init()` and clears it on a factory reset.
 distinction between a drag preview and a committed level without knowing where
 the level is stored.
 
+Configurable key actions use the separate optional
+`app_manager_key_action_ops_t` config field. `main/app_runtime_control.c` fills
+it with the same `audio_service` reads, persisted volume step and mute calls used
+by the control center; a NULL volume or mute callback pair makes the
+corresponding actions unsupported and hidden as selectable values in the
+Settings picker. The callbacks run on the app-control worker and must not
+block; volume persistence stays owned by `audio_service`.
+
 Gating and ownership follow the task switcher: the capture band remains
 clickable while a system surface is above it, and the press-time readiness
 check rejects a pull while the task switcher is visible, a transition runs, or
@@ -856,30 +865,58 @@ itself. No failure path may lose a Page slot, a Screen or cleanup ownership.
 
 ## 10. Screen Suspend, Resume, and Deinit
 
-### 10.1 Double-click HOME and the System Task Switcher
+### 10.1 Configurable Key Bindings and the System Task Switcher
 
-A single and a double click on HOME are disambiguated by app-control within a
-350 ms window: a second click inside the window submits the
-`APP_MANAGER_NAV_SYSTEM_TASK_SWITCHER_SHOW` system command; when the window
-expires without a second click the single-click action is resolved: when the
-task switcher is visible, submit `APP_MANAGER_NAV_SYSTEM_TASK_SWITCHER_SHOW` to
-toggle it closed (when it is visible together with an overlaid control center,
-the switcher on top is closed); when the control center is visible, submit
-`APP_MANAGER_NAV_SYSTEM_CONTROL_CENTER_SHOW` to toggle it closed and play the
-exit animation; when neither is visible, route by the current active App
-snapshot: submit `RUN` to enter the app directory when Home's root page is
-active; when Home is on a sub-page, or another App is active, submit
-`OPEN_PAGE(home, root)`, and do nothing when the snapshot is unavailable.
-All these actions are submitted asynchronously through the unified navigation
-gateway and are admitted only after the worker state machine has decided on a
-single action, so the navigation FIFO never contains a preceding command that
-could be cancelled. A second double click while the switcher is open closes it
-and returns to the original foreground task. A HOME sequence that starts with
-display sleep or a standby wake only wakes the device and takes no part in
-disambiguation; a long press, POWER screen off, standby preparation and deinit
-all cancel the pending window. The worker shortens its poll wait by the
-remaining window time, so the single-click latency is at most 350 ms plus one
-poll period.
+Each logical key (`APP_MANAGER_KEY_HOME`, `APP_MANAGER_KEY_POWER`) has a
+single-click, double-click and long-press binding selected from
+`app_manager_key_action_t`: `NONE`, `HOME_DEFAULT`, `BACK`, `CONTROL_CENTER`,
+`TASK_SWITCHER`, `SCREEN_TOGGLE`, `BRIGHTNESS_UP`, `BRIGHTNESS_DOWN`,
+`VOLUME_UP`, `VOLUME_DOWN` and `MUTE_TOGGLE`. Defaults preserve the historical
+behavior: HOME single `HOME_DEFAULT`, double `TASK_SWITCHER`, long `NONE`;
+POWER single `SCREEN_TOGGLE`, double and long `NONE`. `HOME_DEFAULT` is the
+contextual HOME single action: when the task switcher is visible it submits
+`APP_MANAGER_NAV_SYSTEM_TASK_SWITCHER_SHOW` to toggle it closed (the switcher
+sits above an overlaid control center); when the control center is visible it
+submits `APP_MANAGER_NAV_SYSTEM_CONTROL_CENTER_SHOW` to toggle it closed and
+play the exit animation; otherwise it routes by the active App snapshot:
+submit `RUN` to enter the app directory when Home's root page is active,
+`OPEN_PAGE(home, root)` on a Home sub-page or another App, and nothing when the
+snapshot is unavailable. `BACK` submits `APP_MANAGER_NAV_SYSTEM_BACK` through
+the navigation gateway and follows the edge-back rules: it dismisses only the
+visible task switcher or control center when a system surface is open, does
+nothing while a page modal sheet is active, never leaves Home's root page into
+App history, and otherwise submits `APP_MANAGER_NAV_OP_BACK` for the current
+App. Key actions are suppressed during an exclusive first-run flow.
+
+Bindings live in one versioned NVS blob under `keymap`, cleared by
+`app_manager_factory_reset_persisted_state()`; an invalid version, size or
+action byte restores defaults, and a known action whose optional audio
+callbacks are unavailable loads as `NONE`. Public access is
+`app_manager_key_binding_get()`, `app_manager_key_binding_set()`,
+`app_manager_key_binding_reset_defaults()` and
+`app_manager_key_action_is_supported()`; setters apply the atomic snapshot
+immediately and queue the blob write on the app-control worker. Audio actions
+use the optional `app_manager_key_action_ops_t` config field: volume steps by
+10 percent through `get_volume`/`set_volume_persisted` (persisted by
+`audio_service`) and mute toggles through `get_mute`/`set_mute`. Brightness
+steps by 10 percent of the usable panel range and persists through the normal
+brightness path.
+
+A single and a double click on the same key are disambiguated by app-control
+within a 350 ms window only when that key has a non-`NONE` double-click action:
+a second click inside the window executes the double-click action, and the
+window expiry executes the single-click action; without a double-click action
+the single-click action runs immediately. A long press cancels the pending
+window before executing its own action. When a long-press action puts the
+panel to sleep, the trailing release is consumed without waking the panel.
+Wake sequences that start from display sleep or a standby wake only restore
+display and never execute the bound gesture; standby preparation and deinit
+cancel pending windows. All navigation actions are submitted asynchronously
+through the unified navigation gateway after the worker state machine resolves
+one action, so the navigation FIFO never contains a preceding command that
+could be cancelled. The worker shortens its poll wait by the nearest home or
+power window deadline, so delayed single-click latency is at most 350 ms plus
+one poll period.
 
 Recent tasks are a system-level interface of App Manager
 (`app_manager_task_switcher.c`) and belong to no App or Page: it creates a
@@ -1193,6 +1230,7 @@ The fields of `app_manager_config_t` directly relevant to 0.7.1 navigation:
 | `page_forward_transition` | Default Page forward animation |
 | `page_back_transition` | Default Page back animation |
 | `control_center_ops` | Optional; control center service bridge, a NULL callback hides the tile or row it would serve |
+| `key_action_ops` | Optional; audio callbacks for configurable key volume/mute actions; missing callbacks make those actions unsupported |
 | `standby_supported` | True only when the product supports CPU standby; false exposes screen-off only |
 | `font_sizes` / `font_count` | When non-NULL, they must be `APP_THEME_FONT_MAX` (7) entries in role order; the same applies to `font_count` |
 | `max_resident_apps` | Residence limit; 0 uses `CONFIG_APP_MANAGER_MAX_RESIDENT_APPS`, and larger values are rejected |
