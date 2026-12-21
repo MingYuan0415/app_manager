@@ -138,7 +138,6 @@ app_manager_page_node_t *app_manager_nav_model_alloc_page(
             {
                 model->pages[index].private_memory =
                     &model->page_arena[index * model->page_stride];
-                memset(model->pages[index].private_memory, 0, memory_size);
             }
             return &model->pages[index];
         }

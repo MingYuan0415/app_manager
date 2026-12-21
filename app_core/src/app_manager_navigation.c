@@ -108,8 +108,6 @@ static navigation_command_t *_navigation_alloc_locked(
             command->completion = NULL;
             command->completion_context = NULL;
             command->result = ESP_OK;
-            memset(command->app_id, 0, sizeof(command->app_id));
-            memset(command->page_id, 0, sizeof(command->page_id));
             (void)xSemaphoreTake(command->done, 0);
             break;
         }
@@ -469,7 +467,6 @@ static esp_err_t _navigation_submit(const app_manager_nav_request_t *request,
                                     navigation_command_t **out_command)
 {
     esp_err_t result = ESP_ERR_INVALID_STATE;
-    bool lock_owned = false;
     bool screen_access_owned = false;
     const char *app_id = NULL;
 
@@ -502,7 +499,6 @@ static esp_err_t _navigation_submit(const app_manager_nav_request_t *request,
     screen_access_owned = true;
 
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    lock_owned = true;
     if (!_navigation_admission_allowed())
     {
         goto exit;
@@ -515,10 +511,7 @@ static esp_err_t _navigation_submit(const app_manager_nav_request_t *request,
     }
 
 exit:
-    if (lock_owned)
-    {
-        xSemaphoreGive(s_lock);
-    }
+    xSemaphoreGive(s_lock);
     if (screen_access_owned)
     {
         app_manager_lifecycle_screen_access_end();
@@ -911,7 +904,6 @@ esp_err_t app_manager_navigation_submit_system_op(
     void *context)
 {
     esp_err_t result = ESP_ERR_INVALID_STATE;
-    bool lock_owned = false;
     bool screen_access_owned = false;
 
     if (op <= APP_MANAGER_NAV_SYSTEM_NONE ||
@@ -930,7 +922,6 @@ esp_err_t app_manager_navigation_submit_system_op(
     screen_access_owned = true;
 
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    lock_owned = true;
     if (!atomic_load(&s_accepting))
     {
         goto exit;
@@ -956,10 +947,7 @@ esp_err_t app_manager_navigation_submit_system_op(
     screen_access_owned = false;
 
 exit:
-    if (lock_owned)
-    {
-        xSemaphoreGive(s_lock);
-    }
+    xSemaphoreGive(s_lock);
 access_end:
     if (screen_access_owned)
     {
@@ -974,7 +962,6 @@ esp_err_t app_manager_navigation_submit_switcher_exit(
     app_manager_nav_completion_cb_t completion, void *context)
 {
     esp_err_t result = ESP_ERR_INVALID_STATE;
-    bool lock_owned = false;
     bool screen_access_owned = false;
     const char *app_id = NULL;
 
@@ -996,7 +983,6 @@ esp_err_t app_manager_navigation_submit_switcher_exit(
 
     app_id = request->app_id;
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    lock_owned = true;
     if (!atomic_load(&s_accepting))
     {
         goto exit;
@@ -1014,10 +1000,7 @@ esp_err_t app_manager_navigation_submit_switcher_exit(
     screen_access_owned = false;
 
 exit:
-    if (lock_owned)
-    {
-        xSemaphoreGive(s_lock);
-    }
+    xSemaphoreGive(s_lock);
 access_end:
     if (screen_access_owned)
     {

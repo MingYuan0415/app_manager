@@ -744,10 +744,6 @@ static void _cc_volume_event(lv_event_t *event)
  * Settings page is prepared, so the surface is never left under it. */
 static void _cc_open_settings(const char *page_id)
 {
-    if (page_id == NULL)
-    {
-        return;
-    }
     const app_manager_nav_request_t request =
     {
         .operation = APP_MANAGER_NAV_OP_OPEN_PAGE,
@@ -1011,13 +1007,6 @@ static size_t _cc_collect_active_cards(cc_card_candidate_t *active)
         if (card == NULL || !card->is_active())
         {
             continue;
-        }
-        if (count >= CC_CARD_SLOT_MAX)
-        {
-            /* Registry validation normally makes this unreachable; keep the
-             * local array bounded if an unvalidated descriptor set reaches us. */
-            LOG_W("control center card slot limit reached");
-            break;
         }
         size_t insert = count;
         while (insert > 0U && active[insert - 1U].order > app->launcher_order)

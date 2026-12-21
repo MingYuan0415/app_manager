@@ -60,10 +60,6 @@ static void _charging_clear_dismiss_latch(void)
 
 static void _charging_set_label_text(lv_obj_t *label, const char *text)
 {
-    if (label == NULL || text == NULL)
-    {
-        return;
-    }
     const char *current = lv_label_get_text(label);
     if (current == NULL || strcmp(current, text) != 0)
     {

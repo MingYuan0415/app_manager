@@ -496,10 +496,6 @@ static void _lifecycle_capture_scroll_children(
 
 static void _lifecycle_capture_scroll(app_manager_page_node_t *page)
 {
-    if (page == NULL)
-    {
-        return;
-    }
     page->scroll_count = 0U;
     if (page->screen == NULL)
     {
@@ -511,7 +507,7 @@ static void _lifecycle_capture_scroll(app_manager_page_node_t *page)
 
 static void _lifecycle_restore_scroll(app_manager_page_node_t *page)
 {
-    if (page == NULL || page->screen == NULL || page->scroll_count == 0U)
+    if (page->screen == NULL || page->scroll_count == 0U)
     {
         return;
     }
@@ -541,10 +537,6 @@ static esp_err_t _lifecycle_mount_page(app_manager_page_node_t *page)
     esp_err_t result = ESP_OK;
     bool screen_created = false;
 
-    if (page == NULL)
-    {
-        return ESP_OK;
-    }
     if (page->mounted)
     {
         return ESP_OK;
@@ -578,7 +570,7 @@ static esp_err_t _lifecycle_mount_page(app_manager_page_node_t *page)
 static esp_err_t _lifecycle_delete_unmounted_screen(
     app_manager_page_node_t *page)
 {
-    if (page == NULL || page->screen == NULL)
+    if (page->screen == NULL)
     {
         return ESP_OK;
     }
@@ -597,7 +589,7 @@ static esp_err_t _lifecycle_delete_unmounted_screen(
 static esp_err_t _lifecycle_unmount_page(app_manager_page_node_t *page,
         bool delete_screen)
 {
-    if (page == NULL || !page->mounted)
+    if (!page->mounted)
     {
         return ESP_OK;
     }
@@ -619,22 +611,17 @@ static esp_err_t _lifecycle_unmount_page(app_manager_page_node_t *page,
 
 static esp_err_t _lifecycle_pause_page(app_manager_page_node_t *page)
 {
-    return page == NULL || !page->active ? ESP_OK :
+    return !page->active ? ESP_OK :
            _lifecycle_call_handler(page, APP_MANAGER_MSG_ONPAUSE);
 }
 
 static esp_err_t _lifecycle_resume_page(app_manager_page_node_t *page)
 {
-    return page == NULL ? ESP_OK :
-           _lifecycle_call_handler(page, APP_MANAGER_MSG_ONRESUME);
+    return _lifecycle_call_handler(page, APP_MANAGER_MSG_ONRESUME);
 }
 
 static esp_err_t _lifecycle_stop_page(app_manager_page_node_t *page)
 {
-    if (page == NULL)
-    {
-        return ESP_OK;
-    }
     esp_err_t result = _lifecycle_pause_page(page);
     if (result != ESP_OK)
     {
@@ -676,7 +663,7 @@ static bool _lifecycle_page_is_linked(
 
 static esp_err_t _lifecycle_free_page(app_manager_page_node_t *page)
 {
-    if (page == NULL || page->active || page->mounted || page->started)
+    if (page->active || page->mounted || page->started)
     {
         return ESP_ERR_INVALID_STATE;
     }
@@ -781,7 +768,7 @@ static esp_err_t _lifecycle_stop_all_app_pages(app_manager_app_node_t *app)
 
 static esp_err_t _lifecycle_destroy_background_app(app_manager_app_node_t *app)
 {
-    if (app == NULL || app->active)
+    if (app->active)
     {
         return ESP_ERR_INVALID_STATE;
     }
@@ -1093,7 +1080,7 @@ static void _lifecycle_update_intent(app_manager_app_node_t *app,
 
 static void _lifecycle_mark_cleanup_failure(app_manager_page_node_t *page)
 {
-    if (page == NULL || !page->in_use)
+    if (!page->in_use)
     {
         return;
     }
