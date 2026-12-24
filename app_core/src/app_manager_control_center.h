@@ -34,6 +34,10 @@ void app_manager_control_center_set_ops(
  */
 esp_err_t app_manager_control_center_deinit(void);
 
+/** @brief Create one passive system glyph with a symbol fallback. */
+lv_obj_t *app_manager_control_icon(lv_obj_t *parent, uint32_t image_id, int32_t size,
+                                   const char *fallback);
+
 /**
  * @brief Open the control center, or close it when already visible.
  * @return ESP_OK when the surface reached the intended state.
@@ -42,6 +46,19 @@ esp_err_t app_manager_control_center_deinit(void);
  *       reverse transition, and a surface still sliding out re-opens instead.
  */
 esp_err_t app_manager_control_center_show(void);
+
+/**
+ * @brief Present one adjustment on the UI worker.
+ * @param level selects the system parameter.
+ * @return ESP_OK when the editor is visible, otherwise a state or allocation error.
+ */
+esp_err_t app_manager_control_center_edit(app_manager_level_t level);
+
+/** @brief Check on the UI worker whether a detail covers the overview or app. */
+bool app_manager_control_center_has_detail(void);
+
+/** @brief Pop one system detail or dismiss the overview on the UI worker. */
+esp_err_t app_manager_control_center_back(void);
 
 /**
  * @brief Hide the control center immediately, without the slide-out.

@@ -55,6 +55,27 @@ esp_err_t app_manager_keymap_save(void);
 esp_err_t app_manager_keymap_apply_audio(app_manager_key_action_t action);
 
 /**
+ * @brief Read the editor's speaker level and shortcut revision together.
+ * @param ops supplies the control center audio bridge.
+ * @param percent receives the current level including a transient preview.
+ * @param revision receives the generation of the last volume shortcut.
+ * @return ESP_OK for a usable level or a bridge or lifecycle error.
+ */
+esp_err_t app_manager_volume_read(const app_manager_control_center_ops_t *ops,
+                                  uint8_t *percent, uint32_t *revision);
+
+/**
+ * @brief Apply a preview, rollback or release unless a key superseded it.
+ * @param ops supplies the control center audio bridge.
+ * @param revision identifies the last observed shortcut.
+ * @param percent is the requested level in the range 0 to 100.
+ * @param commit requests persistence when supported.
+ * @return ESP_ERR_INVALID_STATE for a stale edit or the bridge result.
+ */
+esp_err_t app_manager_volume_edit(const app_manager_control_center_ops_t *ops,
+                                  uint32_t revision, uint8_t percent, bool commit);
+
+/**
  * @brief Update one binding in the atomic snapshot.
  * @param key is the logical key.
  * @param gesture is the gesture slot.

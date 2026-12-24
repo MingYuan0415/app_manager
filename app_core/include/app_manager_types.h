@@ -447,6 +447,13 @@ typedef struct app_manager_standby_ops
 
 /* ── Control-center ops (adapted from connectivity, device_link, and time) ── */
 
+/** @brief System parameters that support relative drag and release to commit. */
+typedef enum
+{
+    APP_MANAGER_LEVEL_VOLUME,
+    APP_MANAGER_LEVEL_BRIGHTNESS
+} app_manager_level_t;
+
 /** @brief Effective state of one control-center radio tile. */
 typedef enum
 {
@@ -459,14 +466,15 @@ typedef enum
  * @brief Non-blocking bridge used by the system control-center surface.
  *
  * All getters run on the LVGL worker and must be cheap and thread-safe; all
- * setters are non-blocking requests. A NULL function hides the tile or row it
- * would serve; the volume row needs both get_volume and set_volume.
+ * setters are non-blocking requests. Radio tiles require a getter/setter pair
+ * and open the matching Settings page. The volume row needs get_volume and
+ * set_volume. A missing set_volume_persisted disables persistence only.
  */
 typedef struct app_manager_control_center_ops
 {
     /** Read the Wi-Fi policy state and optional SSID. */
     esp_err_t (*get_wifi)(app_manager_radio_state_t *state, const char **ssid);
-    /** Request untiled Wi-Fi online (true) or offline (false). */
+    /** Request Wi-Fi online (true) or offline (false). */
     esp_err_t (*set_wifi)(bool enabled);
     /** Read the Bluetooth policy state. */
     esp_err_t (*get_bluetooth)(app_manager_radio_state_t *state);

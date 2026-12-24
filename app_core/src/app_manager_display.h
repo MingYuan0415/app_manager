@@ -2,7 +2,22 @@
 #define __APP_MANAGER_DISPLAY_H__
 
 #include <stdbool.h>
+#include <stdint.h>
 #include "esp_err.h"
+
+/** @brief Committed brightness and ownership observed together by the editor. */
+typedef struct app_manager_brightness
+{
+    uint32_t revision; /**< Changes when a key or another client takes ownership. */
+    uint8_t raw;       /**< Last successfully stored panel level. */
+    bool pending;      /**< The worker has not finished all accepted writes. */
+} app_manager_brightness_t;
+
+/** @brief Read the current brightness and revision under the PM state lock. */
+esp_err_t app_manager_control_brightness_read(app_manager_brightness_t *snapshot);
+
+/** @brief Preview or commit a level only while the editor's revision is current. */
+esp_err_t app_manager_control_brightness_edit(uint32_t revision, uint8_t raw, bool commit);
 
 /**
  * @brief Pause the foreground page, disable touch, and fence LVGL rendering.

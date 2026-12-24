@@ -1,6 +1,6 @@
 /**
  * @file app_theme_lvgl.c
- * @brief Project LVGL theme: emissive dark styling with a widget mask.
+ * @brief Project LVGL theme using the Warm Dark palette and a widget mask.
  *
  * LVGL's default theme references every enabled widget class from its apply
  * callback. That prevents --gc-sections from dropping widgets the application
@@ -9,8 +9,8 @@
  * Kconfig options stay enabled, while this theme references only the widgets
  * MicroTech actually uses.
  *
- * The theme itself is the project's emissive AMOLED language: VOID canvas,
- * PLUME surfaces, INK text, a single AZURE accent, HAIRLINE borders and no
+ * The Warm Dark theme uses a VOID canvas, PLUME surfaces, INK text,
+ * the AZURE primary accent, HAIRLINE borders and no
  * elevation shadows. It is the fallback appearance for widgets that do not
  * carry a page-specific app_ui style.
  */

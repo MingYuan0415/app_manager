@@ -34,6 +34,7 @@ QueueHandle_t s_queue;
 SemaphoreHandle_t s_call_lock;
 SemaphoreHandle_t s_call_done;
 SemaphoreHandle_t s_state_lock;
+SemaphoreHandle_t s_volume_lock;
 SemaphoreHandle_t s_task_ready;
 SemaphoreHandle_t s_task_stopped;
 static StaticQueue_t s_queue_storage;
@@ -41,6 +42,7 @@ static uint8_t s_queue_buffer[APP_CONTROL_QUEUE_DEPTH * sizeof(control_command_t
 static StaticSemaphore_t s_call_lock_storage;
 static StaticSemaphore_t s_call_done_storage;
 static StaticSemaphore_t s_state_lock_storage;
+static StaticSemaphore_t s_volume_lock_storage;
 static StaticSemaphore_t s_task_ready_storage;
 static StaticSemaphore_t s_task_stopped_storage;
 TaskHandle_t s_task;
@@ -261,10 +263,12 @@ static bool _control_create_primitives(void)
     s_call_lock = xSemaphoreCreateMutexStatic(&s_call_lock_storage);
     s_call_done = xSemaphoreCreateBinaryStatic(&s_call_done_storage);
     s_state_lock = xSemaphoreCreateMutexStatic(&s_state_lock_storage);
+    s_volume_lock = xSemaphoreCreateMutexStatic(&s_volume_lock_storage);
     s_task_ready = xSemaphoreCreateBinaryStatic(&s_task_ready_storage);
     s_task_stopped = xSemaphoreCreateBinaryStatic(&s_task_stopped_storage);
     return s_queue != NULL && s_call_lock != NULL && s_call_done != NULL &&
-           s_state_lock != NULL && s_task_ready != NULL && s_task_stopped != NULL;
+           s_state_lock != NULL && s_volume_lock != NULL &&
+           s_task_ready != NULL && s_task_stopped != NULL;
 }
 
 static void _control_load_settings(void)
@@ -533,6 +537,11 @@ static void _control_release_primitives(void)
     {
         vSemaphoreDelete(s_task_ready);
         s_task_ready = NULL;
+    }
+    if (s_volume_lock != NULL)
+    {
+        vSemaphoreDelete(s_volume_lock);
+        s_volume_lock = NULL;
     }
     if (s_state_lock != NULL)
     {

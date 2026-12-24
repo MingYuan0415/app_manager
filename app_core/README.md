@@ -32,6 +32,8 @@ Public header `include/app_manager.h` (which also aggregates
   `app_manager_control_center_is_enabled()`. The task switcher is driven by
   navigation system commands; its `show()` / `is_visible()` exist only in
   `src/app_manager_task_switcher.h`.
+- `app_manager_level_editor_open_async()` opens the system volume or
+  brightness editor over the current source. Back returns to that source.
 - Edge back: `app_manager_back_gesture_set_enabled()` /
   `app_manager_back_gesture_is_enabled()`.
 - Page context accessors: `app_manager_this_page_memory()` /

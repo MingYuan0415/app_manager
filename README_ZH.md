@@ -46,11 +46,12 @@ Page Screen 始终通过既有导航动画完成切换，不参与实时跟手�
 | `app_core/src/app_manager_lvgl_adapter.c` | LVGL、显示、触摸、字体、资源和 suspend/resume 事务 |
 | `app_core/src/app_manager_task_switcher.c` | Sys Layer 系统任务切换器：纵向任务栈、逐行关闭（按钮或左滑）、二次确认全部清除、设备内存概览与生命周期协作 |
 | `app_core/src/app_manager_charging.c` | Sys Layer 充电表面：功率快照边沿锁存、百分比刷新、完整物理键所有权与屏幕休眠处理 |
-| `app_core/src/app_manager_control_center.c` | Sys Layer 控制中心：时间、无线连接、亮度与音量滑轨、静音与电源操作、App 卡片和底部手柄 |
+| `app_core/src/app_manager_control_center.c` | Sys Layer 控制中心、活动卡片、设置入口与底部手柄 |
+| `app_core/src/app_manager_control_detail.c` | 共用的数值调节页、静音和电源操作确认页 |
 | `app_core/src/app_manager_pm*.c` | app-control、输入合并、显示 PM 和 system standby 协作 |
 | `app_core/linker.lf` | 保留唯一的 App descriptor 链接段 |
 | `app_core/tests/host/` | model、registry、gateway、lifecycle、mailbox、control、PM 和 adapter 测试 |
-| `app_theme/` | 七档语义字体角色、AMOLED 颜色常量与 Emissive 默认 LVGL 主题 |
+| `app_theme/` | 七档语义字体角色、暖色深色调色板与默认 LVGL 主题 |
 
 主要依赖关系如下：
 
@@ -344,12 +345,15 @@ HOME、POWER 或 app-control。新导航到达时先把当前动画推进到完�
 
 边缘返回属于 app-manager 的系统级输入，不属于任何 App 或 Page。框架在触摸输入设备上
 安装可穿透的 read callback 门控，并在 Sys Layer 保留左右两个不可点击的可用性标记。
-read callback 先观察原始触摸采样：只有按压起点落在边缘区域、并向屏幕内部移动达到
-手势启动距离后，才判定为返回手势。在此之前不捕获按压，点击、轻微抖动或纵向滚动仍按
-普通 LVGL press/click 交给边缘下方的控件处理；一旦判定为真实手势，控制器调用
+在屏幕任意位置，门控都会比较每次采样与按下起点的位移。任一方向超过下表的方向判定
+阈值后，本次触摸不再触发点击或后续长按，即使手指滑回起点也一样。LVGL 仍接收拖动、
+滚动和松手事件。
+
+按压起点落在边缘区域、向屏幕内部移动达到手势启动距离后，才判定为返回手势。
+在此之前，边缘下方的控件仍可处理点击和滚动。判定为返回手势后，控制器调用
 `lv_indev_wait_release()` 取消原按压的 click 并接管后续指针序列。门控会识别系统
-浮层：控制中心或任务切换器打开时，边缘手势在松手后关闭该浮层，不提交页面 BACK；
-页内模态 sheet 标记为输入屏障时，边缘手势不接管该按压。手势反馈是独立的 `64x144`
+浮层。控制中心或任务切换器打开时，边缘手势在松手后关闭最上层界面。调节页或确认页
+会回到原入口。页内模态 sheet 标记为输入屏障时，边缘手势不接管该按压。手势反馈是独立的 `64x144`
 A8 Canvas indicator，不接收点击，也不进入 Page 的 MOUNT/UNMOUNT 生命周期。
 框架不携带静态图片，也不依赖 LVGL Vector 或 ThorVG；弧形 alpha mask 在初始化时以
 Q15 整数运算程序化生成。indicator 从本次手势所属的屏幕外侧水平移入；两侧图标文本都
@@ -374,7 +378,7 @@ Q15 整数运算程序化生成。indicator 从本次手势所属的屏幕外侧
 | armed 回退滞回 | 提交距离的 1/5，限制为 10..18 px |
 | Canvas 尺寸 | 固定 64x144 px，手势期间不缩放、不变形 |
 | indicator Y 锚点 | 按下时以触点居中并限制 8 px 垂直边距，本次手势内保持固定 |
-| indicator 样式 | 固定 `APP_THEME_COLOR_PLUME_HI`（`#2C2740`）、不透明度 220；仅轮廓边缘使用 1 px alpha 抗锯齿 |
+| indicator 样式 | 固定 `APP_THEME_COLOR_PLUME_HI`（`#393430`）、不透明度 220；仅轮廓边缘使用 1 px alpha 抗锯齿 |
 
 Canvas 使用一块 9,220 bytes（64x144 A8 + 4 B 对齐余量）的固定外部 RAM BSS draw buffer
 （`APP_MANAGER_EXT_BSS` -> `.ext_ram.bss`；产品启用
@@ -439,22 +443,30 @@ Screen resume 使用时返回 `ESP_OK`，否则返回准入或 UI dispatcher 错
 策略禁用、`hide()` 和 deinit 会取消动画并立即隐藏面板。首次打开时才构建控件，
 此时适配器已能解析图标。
 
-首屏容纳时间和日期、Wi-Fi 与蓝牙、亮度与音量滑轨、静音、熄屏及设备支持的待机操作。
-时间无效时页头显示「控制中心」和「时间未同步」。无线开关用文字显示状态，已连接的
-Wi-Fi 名称过长时可省略末尾。无线服务不可用或蓝牙正在切换时，对应开关禁用。
-读写回调不齐全的控件不显示。
+页头左侧显示时间，右侧显示日期。时间无效时显示「控制中心」和「时间未同步」。
+活动卡片位于系统入口之前。亮度和音量行显示只读百分比。Wi-Fi 和蓝牙磁贴显示
+连接状态，点按后通过 `APP_MANAGER_NAV_OP_OPEN_PAGE` 打开对应设置页。
+已连接的 Wi-Fi 名称过长时省略末尾。无线服务不可用或蓝牙正在切换时，对应磁贴
+禁用。静音、熄屏以及设备支持的待机操作各自打开独立确认页。
 
-两条滑轨上方均显示 0–100%。亮度映射到硬件范围 16..255，拖动时临时预览，松手时
-提交；随后一个轮询周期（1 秒）内保留松手读数，等待 PM 工作线程完成写入。音量
-预览每 60 ms 最多请求一次编解码器。松手时应用并保存最终值；服务已拒绝的值不重试，
-本次打开期间已保存的值不重复写入，若预览改变了输出，只恢复实际音量。音频通路
-不可用时，音量和静音均禁用。可选的 `get_mute` 和 `set_mute` 单独控制扬声器静音，
-不改变或写入音量。
+`app_manager_level_editor_open_async()` 请求打开单个参数的调节页。调节页覆盖当前
+应用或已展开的控制中心。返回时取消未完成的调节，回到原入口。两类调节都遵循以下行为。
 
-仅在有已挂载的 App 卡片时开启纵向滚动，面板是唯一的滚动容器，卡片排在系统控件
-之后。位于页首时，底部 52 px 的手柄显示已挂载的卡片数。点击跳到卡片，再点返回
-控制区；没有卡片时点击直接收起。上拖手柄时面板跟手移动，达到 48 px 松手即收起，
-较短的拖动会回弹。在页尾重新起手上滑也能收起；仅滚动到页尾或调节滑轨不会收起面板。
+- 按下只记录起点。横向短拖可微调，超过调节区宽度的四分之一后加快变化。
+  只有在区域内松手且最终值发生变化时才提交一次。
+- 纵向手势、输入设备重置和移出区域后松手都会取消预览。读回值与预期一致时
+  保持当前手势，外部改值优先于尚未结束的拖动。
+- 亮度将 0–100% 映射到 16–255。取消时恢复原始硬件值。快捷键调节亮度或系统接收
+  外部亮度写入后会更新版本号，旧手势的预览、取消和排队中的提交随即失效。
+  PM 完成写入后，调节页读回保存值。
+- 音量拖动预览每 60 ms 最多请求一次编解码器。预览或提交失败时，调节页读回音量。
+  若仍为本次调节的临时值，则恢复拖动前的音量，恢复过程不请求写入存储。
+  音频通路中断后，即使调节页已经关闭，控制中心也会在通路恢复时重试。
+  期间通过快捷键设置的新音量优先。静音保留音量。音频通路不可用时，音量与静音入口均禁用。
+
+有已挂载的应用卡片时，面板允许纵向滚动，底部固定的 52 px 手柄显示方向图标。
+点按手柄可回到页首，在页首点按则收起控制中心。上拖手柄达到 48 px 即收起，
+较短的拖动会回弹。在页尾重新起手上滑也能收起。
 
 App 卡片：应用可选地通过 `APP_MANAGER_APP_EXPORT_META_CARD` 绑定静态
 `app_manager_control_center_card_ops_t`。provider 是串行化的单例视图：其指针必须在所有已
@@ -467,7 +479,8 @@ App 卡片：应用可选地通过 `APP_MANAGER_APP_EXPORT_META_CARD` 绑定静�
 `CONFIG_APP_MANAGER_CONTROL_CENTER_CARD_MAX` 单独限制，产品注册的 provider 超过上限时由
 registry 校验直接拒绝，而不是在运行时静默丢弃卡片。音乐、时钟与录音分别用该契约提供播放、
 计时和录音卡片。时钟 provider 将倒计时、秒表与专注作为相互独立的行，同时活动的计时器都会
-保留在卡片中，每一行的暂停与打开动作只作用于对应计时器；秒表按累计时长显示，并包含小时。
+保留在卡片中，点按整行打开对应计时器。秒表按累计时长显示，包含小时。
+点按音乐与录音卡片同样打开对应应用。
 provider 只读取线程安全的服务快照，并提交非阻塞服务或导航请求；不得保留 Page state、
 Page Screen、活动订阅或已 `unmount` 的 LVGL 对象。`is_active` 表示当前存在需要卡片的持续
 操作；服务冷启动不可用或快照读取失败本身不会激活卡片。卡片挂载后若后端服务随后失败，
@@ -475,17 +488,12 @@ provider 渲染不可用、错误和忙碌状态，并禁用这些状态下无�
 过渡遮罩阻止输入，卡片宿主本身保持可交互。产品未选择某 App 时，其卡片 provider 也不会
 进入固件。
 
-长按任一控件会打开对应的设置页：亮度行打开「显示与电源」、音量行打开
-「声音」、Wi-Fi 磁贴打开「Wi-Fi」、蓝牙磁贴打开「蓝牙」。跳转通过普通导航网关提交
-`APP_MANAGER_NAV_OP_OPEN_PAGE`，表面在目标页面准备前关闭。LVGL 在长按结束的松手时仍会
-上报 `CLICKED`，磁贴状态会吞掉这一次松手，因此无线电不会同时被切换；手指滑出控件时两种
-手势都会取消。
-
 服务桥：app_manager 不依赖 connectivity/device_link/time/audio，控制中心经注入的
 `app_manager_control_center_ops_t`（`app_manager_config_t` 可选字段）读取与请求；
 `main/app_runtime_control.c` 从 `connectivity_manager`、`device_link_service`、
-`time_service`、`audio_service` 适配。可空回调会隐藏其对应的磁贴或行；音量行还要求
-`get_volume` 与 `set_volume` 同时存在，缺少 `set_volume_persisted` 只是放弃持久化。ops 的 getter 在 LVGL worker 上运行且
+`time_service`、`audio_service` 适配。无线磁贴需要同时提供读写回调，点按后打开设置。
+音量行需要同时提供 `get_volume` 和 `set_volume`。缺少 `set_volume_persisted` 时，松手
+仅应用音量。ops 的 getter 在 LVGL worker 上运行且
 非阻塞；setter 只入队（Bluetooth 使用 0 等待），或执行由 audio_service 串行化的短
 codec 控制传输；落定的一字节 flash 提交由 `audio_service` 排入 chore worker，LVGL
 worker 从不执行它。持久化因此不归 app_manager：`volume` 这个 key 由 `audio_service` 持有，
@@ -511,6 +519,7 @@ esp_err_t app_manager_control_center_hide(void);
 bool      app_manager_control_center_is_visible(void);
 esp_err_t app_manager_control_center_set_enabled(bool enabled);
 bool      app_manager_control_center_is_enabled(void);
+esp_err_t app_manager_level_editor_open_async(app_manager_level_t level);
 esp_err_t app_manager_pm_request_standby(void);
 bool      app_manager_pm_is_standby_supported(void);
 ```
@@ -700,6 +709,8 @@ typed ops 的 `pause` 和 `stop` 直接返回 `esp_err_t`；未提供的回调�
 setter 立即更新原子快照并把 blob 写入排到 app-control worker。音频动作使用可选配置
 字段 `app_manager_key_action_ops_t`：音量通过 `get_volume`/`set_volume_persisted` 以
 10 个百分点步进（持久化仍归 `audio_service`），静音通过 `get_mute`/`set_mute` 切换。
+在 100% 继续增加或在 0% 继续降低音量时跳过存储请求。每次快捷键成功改值都会使旧拖动手势失效，
+即使下一次按键又把音量调回相同的百分比。
 亮度在可用面板范围内按 10 个百分点步进，并走正常亮度持久化路径。
 
 同一按键的单击与双击仅在该键存在非 `NONE` 双击动作时由 app-control 在 350 ms 窗口内
@@ -727,8 +738,9 @@ BODY 并收紧间距。每行显示 52 px 图标、SMALL 状态文字（“前�
 - 拖动超过 10 px 后不再触发点击。任务行向左横滑至少 64 px 显示“松开关闭”，滑回可
   取消。此时松手或点按关闭按钮即提交带有 `keep_switcher_alive` 的 `EXIT`。列表按
   原滚动位置重建，失败时显示“关闭失败”。
-- 点按“清除”后，标题栏显示任务数量、“取消”和“确认清除”，有效期为 3 s。点按其他
-  位置取消确认。`CLEAR_ALL` 在同一条网关命令中切换到 Home 并停止符合条件的任务。
+- 标题栏使用返回和垃圾桶图标。点按垃圾桶后，标题栏显示任务数量、“取消”和
+  “确认清除”，有效期为 3 s。点按其他位置取消确认。`CLEAR_ALL` 在同一条网关命令中
+  切换到 Home 并停止符合条件的任务。
   成功时关闭切换器，失败时显示“清除失败”及剩余任务。
 
 UI 定时器保存单次操作和稳定的 App ID，等输入分发结束后执行。隐藏或重建列表会取消

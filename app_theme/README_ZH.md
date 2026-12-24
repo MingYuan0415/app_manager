@@ -2,7 +2,7 @@
 
 # app_theme
 
-`app_theme` 提供七档语义字体角色与 Emissive AMOLED 颜色常量，是 App 与 Page 共享的字体和颜色单一来源。
+`app_theme` 为系统界面和应用提供七档语义字体和暖色深色调色板，AMOLED 与 IPS 产品共享同一组颜色角色。
 
 完整设计见上级 [../README_ZH.md](../README_ZH.md)；本文件只概述本模块自身的公共 API。
 
@@ -15,7 +15,12 @@
 - `app_theme_set_font()` / `app_theme_get_font()`：按 `app_theme_font_id_t` 角色（BODY / SMALL / HEAD / BIGL / HUGE / TITLE / DISPLAY）设置或获取已加载字体。
 - `APP_THEME_FONT_SIZES`：默认字号表 `{24, 20, 30, 36, 56, 64, 96}`：BODY 24（行标题、按钮）、SMALL 20（说明、单位）、HEAD 30（卡片数值、面板标题）、BIGL 36（页标题）、HUGE 56（计时/结果数字）、TITLE 64（天气温度、时钟）、DISPLAY 96（主页时钟）。
 
-`include/app_theme_colors.h`：AMOLED 颜色宏，包括画布 `APP_THEME_COLOR_VOID`；按亮度递增的表面 `PLUME`（卡片）/ `SHEET`（底部面板）/ `PLUME_HI`（按下、次要填充）/ `TRACK`（环、滑条、开关轨道）及 `SUNKEN` / `HAIRLINE`；文字 `INK` / `INK_SOFT` / `INK_FAINT` / `ON_ACCENT`；强调色 `AZURE`（按下态 `AZURE_HI`）/ `AMBER` / `MINT` / `CORAL`，以及约 16% 预混到 VOID 的 `*_TINT`，用于选中与状态底色，无需 alpha 混合。
+`include/app_theme_colors.h` 定义纯黑画布 `VOID`、暖灰色表面层级 `PLUME`、`SHEET`、
+`PLUME_HI` 和 `TRACK`，以及凹陷区域 `SUNKEN` 和分隔线 `HAIRLINE`。文字使用
+`INK`、`INK_SOFT`、`INK_FAINT` 三档。亮色主按钮上的文字和图标使用深色 `ON_ACCENT`。
+
+沿用的宏名 `AZURE` 和 `AZURE_HI` 分别表示杏色主操作及其按下态。`AMBER`、`MINT`、
+`CORAL` 分别用于提醒、成功和危险操作。`*_TINT` 是选中项和状态提示的不透明底色。
 
 ## 配置与依赖
 

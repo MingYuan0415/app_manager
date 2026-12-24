@@ -17,6 +17,46 @@
 #include <string.h>
 
 static atomic_uint s_display_hold_deadline;
+/* Protected together with s_brightness by s_state_lock. The lock is never
+ * held over panel I/O, a UI call, or a storage write. */
+static unsigned s_brightness_commits;
+static uint32_t s_brightness_revision;
+
+esp_err_t app_manager_control_brightness_read(app_manager_brightness_t *snapshot)
+{
+    if (snapshot == NULL)
+    {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!app_manager_control_access_begin())
+    {
+        return ESP_ERR_INVALID_STATE;
+    }
+    xSemaphoreTake(s_state_lock, portMAX_DELAY);
+    snapshot->revision = s_brightness_revision;
+    snapshot->raw = s_brightness;
+    snapshot->pending = s_brightness_commits != 0U;
+    xSemaphoreGive(s_state_lock);
+    app_manager_control_access_end();
+    return ESP_OK;
+}
+
+static void _control_brightness_begin_locked(bool editor)
+{
+    if (!editor)
+    {
+        ++s_brightness_revision;
+    }
+    ++s_brightness_commits;
+    _app_manager_control_clear_brightness_preview();
+}
+
+static void _control_brightness_done(void)
+{
+    xSemaphoreTake(s_state_lock, portMAX_DELAY);
+    --s_brightness_commits;
+    xSemaphoreGive(s_state_lock);
+}
 
 void app_manager_pm_hold_display(uint32_t duration_ms)
 {
@@ -96,12 +136,10 @@ static esp_err_t _control_execute_brightness(uint8_t brightness)
     esp_err_t result = apply_hardware ?
                        app_manager_control_apply_brightness(brightness, true) :
                        ESP_OK;
-    if (result != ESP_OK)
+    if (result == ESP_OK)
     {
-        return result;
+        result = nv_storage_set_u8(NVS_KEY_BRIGHTNESS, brightness);
     }
-
-    result = nv_storage_set_u8(NVS_KEY_BRIGHTNESS, brightness);
     if (result == ESP_OK)
     {
         xSemaphoreTake(s_state_lock, portMAX_DELAY);
@@ -110,6 +148,7 @@ static esp_err_t _control_execute_brightness(uint8_t brightness)
     }
     else if (apply_hardware)
     {
+        /* A failed panel command can leave the editor's preview visible. */
         (void)app_manager_control_apply_brightness(previous, true);
     }
     return result;
@@ -138,7 +177,12 @@ void app_manager_control_adjust_brightness(int direction)
     }
     if (next != s_brightness)
     {
+        /* Key actions execute on this worker without passing through post(). */
+        xSemaphoreTake(s_state_lock, portMAX_DELAY);
+        _control_brightness_begin_locked(false);
+        xSemaphoreGive(s_state_lock);
         (void)_control_execute_brightness(next);
+        _control_brightness_done();
     }
 }
 
@@ -180,12 +224,20 @@ static esp_err_t _control_execute(const control_command_t *command)
         result = app_manager_control_handle_activity();
         break;
     case CONTROL_SET_BRIGHTNESS:
-        result = _control_execute_brightness(command->data.brightness);
+    {
+        /* A key ahead of this commit in the FIFO can revoke it after admission. */
+        xSemaphoreTake(s_state_lock, portMAX_DELAY);
+        const bool current = !command->data.brightness.editor ||
+                             command->data.brightness.revision == s_brightness_revision;
+        xSemaphoreGive(s_state_lock);
+        result = current ? _control_execute_brightness(command->data.brightness.raw) :
+                 ESP_ERR_INVALID_STATE;
         break;
+    }
     case CONTROL_SET_BRIGHTNESS_TEMP:
         result = _control_can_apply_brightness() ?
                  app_manager_control_apply_brightness(
-                     command->data.brightness, false) : ESP_OK;
+                     command->data.brightness.raw, false) : ESP_OK;
         break;
     case CONTROL_SET_OFF_TIMEOUT:
         result = _control_execute_timeout(
@@ -376,9 +428,17 @@ static void _control_process_pending_touch(void)
 
 static void _control_process_pending_brightness_temp(void)
 {
+    if (!atomic_load_explicit(&s_brightness_temp_pending, memory_order_acquire))
+    {
+        return;
+    }
+    /* Consume the level and its retry generation together. A commit must
+     * never attach a newer generation to an older failed preview. */
+    xSemaphoreTake(s_state_lock, portMAX_DELAY);
     if (!atomic_exchange_explicit(&s_brightness_temp_pending, false,
                                   memory_order_acq_rel))
     {
+        xSemaphoreGive(s_state_lock);
         return;
     }
 
@@ -388,15 +448,21 @@ static void _control_process_pending_brightness_temp(void)
     const uint8_t brightness = (uint8_t)atomic_load_explicit(
                                    &s_brightness_temp_value,
                                    memory_order_acquire);
+    xSemaphoreGive(s_state_lock);
     const esp_err_t result = _control_can_apply_brightness() ?
                              app_manager_control_apply_brightness(
                                  brightness, false) : ESP_OK;
-    if (result != ESP_OK &&
-            generation == atomic_load_explicit(&s_brightness_temp_generation,
-                    memory_order_acquire))
+    if (result != ESP_OK)
     {
-        atomic_store_explicit(&s_brightness_temp_pending, true,
-                              memory_order_release);
+        /* Do not resurrect a failed preview after an intervening commit. */
+        xSemaphoreTake(s_state_lock, portMAX_DELAY);
+        if (generation == atomic_load_explicit(&s_brightness_temp_generation,
+                                               memory_order_acquire))
+        {
+            atomic_store_explicit(&s_brightness_temp_pending, true,
+                                  memory_order_release);
+        }
+        xSemaphoreGive(s_state_lock);
     }
 }
 
@@ -560,6 +626,10 @@ void app_manager_control_task(void *arg)
                                    _control_execute(&command);
                 command_wake_retry =
                     _control_command_needs_wake_retry(&command, result);
+                if (!command.synchronous && command.type == CONTROL_SET_BRIGHTNESS)
+                {
+                    _control_brightness_done();
+                }
                 if (command.synchronous)
                 {
                     s_call_result = result;
@@ -617,6 +687,39 @@ void app_manager_control_task(void *arg)
     }
 }
 
+static esp_err_t _control_post_brightness(const control_command_t *command)
+{
+    esp_err_t result = ESP_OK;
+    /* Check and admit in one critical section. A stale cancel is a preview
+     * too, so it must pass exactly the same check as a finger move. */
+    xSemaphoreTake(s_state_lock, portMAX_DELAY);
+    if (command->data.brightness.editor &&
+            command->data.brightness.revision != s_brightness_revision)
+    {
+        result = ESP_ERR_INVALID_STATE;
+    }
+    else if (command->type == CONTROL_SET_BRIGHTNESS_TEMP)
+    {
+        atomic_store_explicit(&s_brightness_temp_value,
+                              command->data.brightness.raw,
+                              memory_order_relaxed);
+        atomic_fetch_add_explicit(&s_brightness_temp_generation, 1U,
+                                  memory_order_release);
+        atomic_store_explicit(&s_brightness_temp_pending, true,
+                              memory_order_release);
+    }
+    else if (xQueueSend(s_queue, command, 0) == pdTRUE)
+    {
+        _control_brightness_begin_locked(command->data.brightness.editor);
+    }
+    else
+    {
+        result = ESP_ERR_NO_MEM;
+    }
+    xSemaphoreGive(s_state_lock);
+    return result;
+}
+
 esp_err_t app_manager_control_post(control_command_t command)
 {
     if (!app_manager_control_access_begin())
@@ -624,21 +727,11 @@ esp_err_t app_manager_control_post(control_command_t command)
         return ESP_ERR_INVALID_STATE;
     }
     command.synchronous = false;
-    if (command.type == CONTROL_SET_BRIGHTNESS_TEMP)
+    if (command.type == CONTROL_SET_BRIGHTNESS_TEMP || command.type == CONTROL_SET_BRIGHTNESS)
     {
-        atomic_store_explicit(&s_brightness_temp_value,
-                              command.data.brightness,
-                              memory_order_relaxed);
-        atomic_fetch_add_explicit(&s_brightness_temp_generation, 1U,
-                                  memory_order_release);
-        atomic_store_explicit(&s_brightness_temp_pending, true,
-                              memory_order_release);
+        esp_err_t result = _control_post_brightness(&command);
         app_manager_control_access_end();
-        return ESP_OK;
-    }
-    if (command.type == CONTROL_SET_BRIGHTNESS)
-    {
-        _app_manager_control_clear_brightness_preview();
+        return result;
     }
     if (command.type == CONTROL_INPUT &&
             command.data.input.key == APP_MANAGER_KEY_POWER)

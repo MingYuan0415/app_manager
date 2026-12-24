@@ -63,11 +63,12 @@ local refactor:
 | `app_core/src/app_manager_lvgl_adapter.c` | LVGL, display, touch, font, resource and suspend/resume transactions |
 | `app_core/src/app_manager_task_switcher.c` | Sys Layer system task switcher: vertical task stack, per-row close (button or swipe left), confirmed clear all, device memory overview and lifecycle cooperation |
 | `app_core/src/app_manager_charging.c` | Sys Layer charging surface: power-snapshot edge latch, percentage refresh, complete physical-key ownership and screen-suspend handling |
-| `app_core/src/app_manager_control_center.c` | Sys Layer control center: clock, radios, level sliders, mute and power actions, App cards and bottom handle |
+| `app_core/src/app_manager_control_center.c` | Sys Layer overview, App cards, settings links and bottom handle |
+| `app_core/src/app_manager_control_detail.c` | Shared level editor, mute and power confirmation surfaces |
 | `app_core/src/app_manager_pm*.c` | app-control, input merging, display PM and system standby cooperation |
 | `app_core/linker.lf` | retains the single App descriptor link section |
 | `app_core/tests/host/` | model, registry, gateway, lifecycle, mailbox, control, PM and adapter tests |
-| `app_theme/` | seven semantic font roles, AMOLED color constants and the emissive default LVGL theme |
+| `app_theme/` | seven semantic font roles, Warm Dark colors and the default LVGL theme |
 
 The main dependencies are:
 
@@ -423,17 +424,21 @@ be read as the instance having been destroyed.
 Edge back is a system-level input of the app-manager and belongs to no App or
 Page. The framework installs a pass-through read-callback gate on the touch
 input device and keeps two non-clickable Sys Layer availability markers at the
-left and right edges. The read callback observes the raw touch sample and
-classifies a back gesture only after the press starts inside an edge region and
-travels inward by the gesture-start distance. Until that point the press is not
-captured: a tap, a small wobble, or a vertical scroll remains an ordinary LVGL
-press/click on the widget beneath the edge. Once a real gesture is classified,
+left and right edges. Across the whole screen, the callback measures each
+touch sample from the initial press. If either axis exceeds the direction
+slop, that contact can no longer trigger a click or a subsequent long press,
+even if the finger returns to its starting point. LVGL still receives drag,
+scroll and release events.
+
+Back requires a press inside an edge region followed by inward movement
+through the gesture-start distance. Until then the widget beneath the edge
+handles taps and scrolls. Once a real gesture is classified,
 the controller calls `lv_indev_wait_release()` so the original press cannot
 turn into a click and takes over the remaining pointer sequence. The gate
 gives system surfaces their own ownership: an edge gesture over the control
-center or task switcher closes that surface on release instead of submitting a
-page BACK, while a page modal sheet marked as an input barrier declines the
-gesture so the sheet keeps the press. The gesture feedback is an independent
+center or task switcher dismisses the topmost system surface on release.
+An open adjustment or confirmation returns to its source. A modal sheet with
+an input barrier keeps the press. The gesture feedback is an independent
 `64x144` A8 Canvas indicator that accepts no clicks
 and never enters the Page MOUNT/UNMOUNT lifecycle. The framework carries no
 static images and depends on neither LVGL Vector nor ThorVG; the arc-shaped
@@ -464,7 +469,7 @@ clamped to lower and upper bounds:
 | Armed release hysteresis | 1/5 of the commit distance, clamped to 10..18 px |
 | Canvas size | fixed 64x144 px, never scaled or deformed during the gesture |
 | Indicator Y anchor | centered on the touch point at press time, clamped to an 8 px vertical margin, fixed within the gesture |
-| Indicator style | fixed `APP_THEME_COLOR_PLUME_HI` (`#2C2740`), opacity 220; only the contour edge uses 1 px alpha antialiasing |
+| Indicator style | fixed `APP_THEME_COLOR_PLUME_HI` (`#393430`), opacity 220; only the contour edge uses 1 px alpha antialiasing |
 
 The Canvas uses one fixed 9,220-byte draw buffer (64x144 A8 plus 4 B alignment
 slack) in external RAM BSS (`APP_MANAGER_EXT_BSS` -> `.ext_ram.bss`; the product
@@ -556,30 +561,45 @@ the sheet is hidden. Screen off, standby, navigation, policy disable, `hide()`
 and deinit cancel motion and hide immediately. The first open builds the
 controls after the adapter is ready to resolve images.
 
-The clock and date, Wi-Fi and Bluetooth tiles, brightness and volume sliders,
-and mute, screen-off and supported standby actions fit on one screen. Without
-valid time the header reads "控制中心" and "时间未同步". Radio tiles show
-their state in text; a connected Wi-Fi tile can abbreviate the SSID. An
-unavailable radio or a changing Bluetooth policy disables the corresponding
-tile. Missing read/write pairs omit the corresponding control.
+The header shows the time on the left and the date on the right. When time
+is unavailable it displays "控制中心" and "时间未同步". Ongoing activities
+come first. The brightness and volume rows show read-only percentages.
+Wi-Fi and Bluetooth tiles show
+their state and open the corresponding Settings page with
+`APP_MANAGER_NAV_OP_OPEN_PAGE`. A connected SSID can be abbreviated.
+Unavailable radios and a changing Bluetooth policy disable their tiles.
+Mute, screen off and supported standby each open a separate confirmation.
 
-Both sliders show 0–100% above the track. Brightness maps onto 16..255,
-previews temporarily, and commits on release. The one-second refresh leaves
-the released value alone for one poll interval while the PM worker commits.
-Volume previews are limited to one codec request per 60 ms. Release applies
-and persists the final level once, unless that level was refused or was
-already stored during this open. In the latter case only the codec needs
-restoring if a preview moved it. An unavailable audio path disables volume
-and mute. The optional `get_mute` and `set_mute` pair controls the speaker
-independently without changing or persisting the volume.
+`app_manager_level_editor_open_async()` submits a request for one level.
+The editor covers the source, either an App or the mounted control center.
+Back cancels any unfinished adjustment and returns to the same source.
+The following rules apply to both levels.
 
-Only mounted App cards enable vertical scrolling. The panel is the sole scroll
-owner; cards follow the controls. The 52 px bottom handle shows the mounted
-card count at the top. Tap to jump to the cards, tap again to return to the
-controls, or tap with no cards to close. An upward handle drag follows the
-finger and closes at 48 px; a shorter drag rebounds. A fresh upward swipe
-starting at the end of the page also closes it. Reaching the end while
-scrolling or adjusting a slider does not dismiss the surface.
+- Pressing establishes an origin without changing the level. Horizontal
+  motion adjusts the displayed percentage in fine steps. Beyond a quarter
+  of the pad width, the rate increases. Only release inside the pad at a
+  changed value submits a commit.
+- A vertical gesture, input reset or release outside the pad cancels the
+  preview. A matching readback preserves the gesture. An external change
+  takes precedence over an unfinished gesture.
+- Brightness maps 0–100% onto 16–255. Cancellation restores the original
+  raw value. A brightness key action or an accepted external write changes
+  the revision, invalidating older previews, cancellations and queued editor
+  commits. The editor reads the saved level after the PM worker finishes.
+- During a volume drag, preview updates are spaced at least 60 ms apart.
+  A failed preview or release triggers a readback. The editor restores its
+  previous level without another storage request if the bridge still holds
+  the temporary value. If the audio path disappears, the control center
+  retries recovery after reconnection, even after the editor closes.
+  A newer volume shortcut takes precedence over the pending recovery.
+  Mute leaves the stored level intact. An unavailable audio path disables
+  both audio entries.
+
+The panel scrolls vertically when App cards are mounted. The fixed 52 px
+bottom handle shows a direction glyph when there are cards. A tap returns
+a scrolled panel to its top, or dismisses a panel already at the top.
+Dragging the handle upward by 48 px closes the surface. A shorter drag
+rebounds. A new upward swipe at the end of the page also closes it.
 
 App cards: an App may optionally bind a static
 `app_manager_control_center_card_ops_t` through
@@ -599,8 +619,9 @@ validation rejects a product with more providers instead of silently dropping
 cards at runtime. Music, Clock and Recorder use this contract for playback,
 timer and recording cards respectively. The Clock provider keeps the countdown,
 stopwatch and focus timers as independent rows, so concurrently active timers
-remain visible and each row's pause and open actions address only that timer;
-stopwatch elapsed time is shown cumulatively, including hours. A provider reads
+remain visible. Each row opens the corresponding timer. Stopwatch elapsed
+time includes hours. Playback and recording cards also open their source
+with a single tap. A provider reads
 only thread-safe service snapshots and submits non-blocking service or
 navigation requests; it does not retain Page state, a Page Screen, an active
 subscription or an LVGL object after `unmount`. `is_active` means an ongoing operation
@@ -612,23 +633,14 @@ not the card host, exclusively blocks input during the control center's
 entrance and exit animations. A product that omits the App also omits its card
 provider.
 
-Long-pressing a control opens its Settings page: the
-brightness row opens "显示与电源" (display & power), the speaker row "声音"
-(sound), the Wi-Fi tile Wi-Fi and the Bluetooth tile "蓝牙" (Bluetooth). The
-jump is an `APP_MANAGER_NAV_OP_OPEN_PAGE` request through the ordinary
-navigation gateway, so the surface closes before the page is prepared. LVGL
-still reports `CLICKED` on the release that ends a long press, and the tile
-state suppresses that one release so the radio is not toggled as well; a press
-that slides off the control cancels both gestures.
-
 Service bridge: app_manager does not depend on
 connectivity/device_link/time/audio; the control center reads and requests
 through the injected `app_manager_control_center_ops_t` (an optional
 `app_manager_config_t` field); `main/app_runtime_control.c` adapts it from
 `connectivity_manager`, `device_link_service`, `time_service` and
-`audio_service`. A null callback hides the corresponding tile or row; the volume
-row additionally requires both `get_volume` and `set_volume`, while a missing
-`set_volume_persisted` only drops persistence. The ops getters run on the LVGL
+`audio_service`. Radio tiles require both policy callbacks, and a tap opens Settings.
+The volume row requires `get_volume` and `set_volume`. If
+`set_volume_persisted` is absent, release only applies the volume. The ops getters run on the LVGL
 worker and are non-blocking; the setters only enqueue (0 wait for Bluetooth) or
 perform the short codec control transfer the audio service serializes. The
 settle's one-byte flash commit is queued by `audio_service` to the chore worker,
@@ -664,6 +676,7 @@ esp_err_t app_manager_control_center_hide(void);
 bool      app_manager_control_center_is_visible(void);
 esp_err_t app_manager_control_center_set_enabled(bool enabled);
 bool      app_manager_control_center_is_enabled(void);
+esp_err_t app_manager_level_editor_open_async(app_manager_level_t level);
 esp_err_t app_manager_pm_request_standby(void);
 bool      app_manager_pm_is_standby_supported(void);
 ```
@@ -898,7 +911,10 @@ callbacks are unavailable loads as `NONE`. Public access is
 immediately and queue the blob write on the app-control worker. Audio actions
 use the optional `app_manager_key_action_ops_t` config field: volume steps by
 10 percent through `get_volume`/`set_volume_persisted` (persisted by
-`audio_service`) and mute toggles through `get_mute`/`set_mute`. Brightness
+`audio_service`) and mute toggles through `get_mute`/`set_mute`. Increasing
+at 100% or decreasing at 0% skips the storage request. Each successful
+volume change by a shortcut invalidates older editor gestures, even if a
+second shortcut returns the volume to the same percentage. Brightness
 steps by 10 percent of the usable panel range and persists through the normal
 brightness path.
 
@@ -941,7 +957,8 @@ app directory is registered.
   64 px on the row previews `"松开关闭"`; sliding back cancels it. Releasing
   there or tapping the close button submits `EXIT` with `keep_switcher_alive`.
   The list rebuilds at its previous offset, showing `"关闭失败"` on failure.
-- `"清除"` shows the affected count, `"取消"` and `"确认清除"` for three seconds.
+- The header uses Back and trash icons. Tapping the trash icon shows the
+  affected count, `"取消"` and `"确认清除"` for three seconds.
   Any other tap cancels confirmation. `CLEAR_ALL` switches to Home and stops
   eligible tasks within one gateway command. Success dismisses the switcher;
   failure shows `"清除失败"` with the remaining tasks.

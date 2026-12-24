@@ -22,6 +22,9 @@ _Static_assert(APP_MANAGER_KEY_ACTION_COUNT <= 256,
 
 static atomic_uint s_bindings[APP_MANAGER_KEY_COUNT];
 static app_manager_key_action_ops_t s_action_ops;
+/* A shortcut and an editor release use different tasks. Serialize only the
+ * audio bridge calls, keeping the PM state lock out of codec transactions. */
+static uint32_t s_volume_revision;
 
 static const app_manager_key_action_t s_defaults[APP_MANAGER_KEY_COUNT]
 [APP_MANAGER_KEY_GESTURE_COUNT] =
@@ -249,35 +252,88 @@ void app_manager_keymap_load(void)
     }
 }
 
-esp_err_t app_manager_keymap_apply_audio(app_manager_key_action_t action)
+esp_err_t app_manager_volume_read(const app_manager_control_center_ops_t *ops,
+                                  uint8_t *percent, uint32_t *revision)
+{
+    if (ops == NULL || ops->get_volume == NULL || percent == NULL || revision == NULL)
+    {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!app_manager_control_access_begin())
+    {
+        return ESP_ERR_INVALID_STATE;
+    }
+    xSemaphoreTake(s_volume_lock, portMAX_DELAY);
+    const esp_err_t result = ops->get_volume(percent);
+    *revision = s_volume_revision;
+    xSemaphoreGive(s_volume_lock);
+    app_manager_control_access_end();
+    return result;
+}
+
+esp_err_t app_manager_volume_edit(const app_manager_control_center_ops_t *ops,
+                                  uint32_t revision, uint8_t percent, bool commit)
+{
+    if (ops == NULL || ops->set_volume == NULL || percent > 100U)
+    {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!app_manager_control_access_begin())
+    {
+        return ESP_ERR_INVALID_STATE;
+    }
+    esp_err_t result = ESP_ERR_INVALID_STATE;
+    xSemaphoreTake(s_volume_lock, portMAX_DELAY);
+    if (revision == s_volume_revision)
+    {
+        result = commit && ops->set_volume_persisted != NULL ?
+                 ops->set_volume_persisted(percent) : ops->set_volume(percent);
+    }
+    xSemaphoreGive(s_volume_lock);
+    app_manager_control_access_end();
+    return result;
+}
+
+static esp_err_t _keymap_step_volume(bool up)
 {
     uint8_t volume = 0U;
+    esp_err_t result = s_action_ops.get_volume(&volume);
+    if (result != ESP_OK || volume > 100U)
+    {
+        return ESP_FAIL;
+    }
+    /* At an endpoint the readback can be an uncommitted gesture preview. */
+    if (volume == (up ? 100U : 0U))
+    {
+        return ESP_OK;
+    }
+    const uint8_t next = up ? (volume > 90U ? 100U : volume + 10U) :
+                         (volume < 10U ? 0U : volume - 10U);
+    result = s_action_ops.set_volume_persisted(next);
+    if (result == ESP_OK)
+    {
+        ++s_volume_revision;
+    }
+    return result;
+}
+
+esp_err_t app_manager_keymap_apply_audio(app_manager_key_action_t action)
+{
     switch (action)
     {
     case APP_MANAGER_KEY_ACTION_VOLUME_UP:
     case APP_MANAGER_KEY_ACTION_VOLUME_DOWN:
+    {
         if (s_action_ops.get_volume == NULL ||
                 s_action_ops.set_volume_persisted == NULL)
         {
             return ESP_OK;
         }
-        if (s_action_ops.get_volume(&volume) != ESP_OK)
-        {
-            return ESP_FAIL;
-        }
-        if (volume > 100U)
-        {
-            volume = 100U;
-        }
-        if (action == APP_MANAGER_KEY_ACTION_VOLUME_UP)
-        {
-            volume = volume > 90U ? 100U : (uint8_t)(volume + 10U);
-        }
-        else
-        {
-            volume = volume < 10U ? 0U : (uint8_t)(volume - 10U);
-        }
-        return s_action_ops.set_volume_persisted(volume);
+        xSemaphoreTake(s_volume_lock, portMAX_DELAY);
+        const esp_err_t result = _keymap_step_volume(action == APP_MANAGER_KEY_ACTION_VOLUME_UP);
+        xSemaphoreGive(s_volume_lock);
+        return result;
+    }
     case APP_MANAGER_KEY_ACTION_MUTE_TOGGLE:
         if (s_action_ops.get_mute == NULL || s_action_ops.set_mute == NULL)
         {

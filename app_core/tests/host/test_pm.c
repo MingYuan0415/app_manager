@@ -3,6 +3,7 @@
 #include "app_manager_config.h"
 #include "app_manager_charging.h"
 #include "../../src/app_manager_control.h"
+#include "../../src/app_manager_display.h"
 #include "../../src/app_manager_keymap.h"
 #include "../../src/app_manager_navigation.h"
 #include "../../src/app_manager_pm_internal.h"
@@ -40,8 +41,9 @@ static atomic_int s_run_home_count;
 static atomic_int s_home_nav_recents_count;
 static atomic_int s_control_center_nav_count;
 static atomic_int s_back_nav_count;
-static int s_fake_volume;
-static bool s_fake_muted;
+static atomic_int s_fake_volume;
+static atomic_uint s_volume_writes;
+static atomic_bool s_fake_muted;
 static atomic_bool s_fail_ui_post;
 static atomic_bool s_defer_home_completion;
 static atomic_int s_deferred_home_count;
@@ -60,10 +62,13 @@ static atomic_bool s_fail_screen_suspend;
 static atomic_bool s_fail_screen_resume;
 static atomic_bool s_fail_screen_commit;
 static atomic_bool s_fail_brightness_restore;
+static atomic_bool s_fail_next_brightness_commit;
 static atomic_bool s_partial_fail_screen_suspend;
 static atomic_bool s_partial_fail_screen_resume;
 static atomic_bool s_block_screen_suspend;
 static atomic_bool s_fail_nv_write;
+static atomic_bool s_block_brightness_write;
+static atomic_int s_brightness_write_count;
 static atomic_int s_temp_brightness;
 static atomic_int s_hardware_brightness;
 static atomic_bool s_trace_transition;
@@ -245,6 +250,11 @@ esp_err_t nv_storage_set_u8(const char *key, uint8_t value)
     {
         return ESP_ERR_INVALID_ARG;
     }
+    atomic_fetch_add(&s_brightness_write_count, 1);
+    while (atomic_load(&s_block_brightness_write))
+    {
+        usleep(1000);
+    }
     if (atomic_load(&s_fail_nv_write))
     {
         return ESP_FAIL;
@@ -294,7 +304,8 @@ esp_err_t nv_storage_set_u32(const char *key, uint32_t value)
     return ESP_ERR_INVALID_ARG;
 }
 
-static bool s_nv_keymap_valid;
+/* Publish the saved shortcut blob to the test thread after copying it. */
+static atomic_bool s_nv_keymap_valid;
 static uint8_t s_nv_keymap[16];
 static size_t s_nv_keymap_size;
 
@@ -519,6 +530,10 @@ static esp_err_t _screen_set_brightness(uint8_t brightness)
     assert(s_in_ui_call);
     _trace_transition(&s_brightness_restore_step);
     atomic_fetch_add(&s_brightness_restore_count, 1);
+    if (atomic_exchange(&s_fail_next_brightness_commit, false))
+    {
+        return ESP_FAIL;
+    }
     atomic_store(&s_hardware_brightness, brightness);
     atomic_store(&s_temp_brightness, brightness);
     return atomic_load(&s_fail_brightness_restore) ? ESP_FAIL : ESP_OK;
@@ -639,6 +654,7 @@ static esp_err_t _fake_get_volume(uint8_t *percent)
 static esp_err_t _fake_set_volume_persisted(uint8_t percent)
 {
     s_fake_volume = percent;
+    ++s_volume_writes;
     return ESP_OK;
 }
 
@@ -762,6 +778,95 @@ static void _wait_for_count(atomic_int *counter, int expected)
     assert(atomic_load(counter) >= expected);
 }
 
+static app_manager_brightness_t _wait_for_brightness(uint8_t expected)
+{
+    app_manager_brightness_t state;
+    const int64_t deadline = _wait_deadline_ms();
+    while (true)
+    {
+        assert(app_manager_control_brightness_read(&state) == ESP_OK);
+        if (!state.pending)
+        {
+            break;
+        }
+        assert(_monotonic_ms() < deadline);
+        usleep(1000);
+    }
+    assert(state.raw == expected);
+    assert(app_manager_screen_get_brightness() == expected);
+    assert(s_nv_brightness_valid && s_nv_brightness == expected);
+    assert(atomic_load(&s_hardware_brightness) == expected);
+    assert(atomic_load(&s_temp_brightness) == expected);
+    return state;
+}
+
+static void test_brightness_editor_conflicts(void)
+{
+    app_manager_key_action_t previous;
+    assert(app_manager_keymap_set_local(
+               APP_MANAGER_KEY_HOME, APP_MANAGER_KEY_GESTURE_DOUBLE,
+               APP_MANAGER_KEY_ACTION_BRIGHTNESS_DOWN, &previous));
+    app_manager_brightness_t before = _wait_for_brightness(137);
+    int writes = atomic_load(&s_brightness_write_count);
+
+    /* While storage is blocked, neither a release nor a cancel from the
+     * previous drag may overwrite a public setter or a hardware key. */
+    for (int key = 0; key < 2; ++key)
+    {
+        assert(app_manager_control_brightness_edit(before.revision, 88, false) == ESP_OK);
+        atomic_store(&s_block_brightness_write, true);
+        if (key)
+        {
+            assert(app_manager_input_inject(APP_MANAGER_KEY_HOME,
+                                            APP_MANAGER_KEY_EVENT_DOUBLE_CLICK) == ESP_OK);
+        }
+        else
+        {
+            assert(app_manager_screen_set_brightness(255) == ESP_OK);
+        }
+        _wait_for_count(&s_brightness_write_count, ++writes);
+        app_manager_brightness_t busy;
+        assert(app_manager_control_brightness_read(&busy) == ESP_OK);
+        assert(busy.pending && busy.revision != before.revision && busy.raw == before.raw);
+        assert(app_manager_control_brightness_edit(before.revision, before.raw, false) ==
+               ESP_ERR_INVALID_STATE);
+        assert(app_manager_control_brightness_edit(before.revision, 88, true) ==
+               ESP_ERR_INVALID_STATE);
+        atomic_store(&s_block_brightness_write, false);
+        before = _wait_for_brightness(key ? 231 : 255);
+        assert(before.revision == busy.revision);
+    }
+
+    /* A key already in the queue runs before the next accepted drag. Its
+     * revision must invalidate both the queued release and the last preview. */
+    atomic_store(&s_block_brightness_write, true);
+    assert(app_manager_control_brightness_edit(before.revision, 161, true) == ESP_OK);
+    _wait_for_count(&s_brightness_write_count, ++writes);
+    assert(app_manager_input_inject(APP_MANAGER_KEY_HOME,
+                                    APP_MANAGER_KEY_EVENT_DOUBLE_CLICK) == ESP_OK);
+    assert(app_manager_control_brightness_edit(before.revision, 99, true) == ESP_OK);
+    assert(app_manager_control_brightness_edit(before.revision, 90, false) == ESP_OK);
+    atomic_store(&s_block_brightness_write, false);
+    const app_manager_brightness_t settled = _wait_for_brightness(137);
+    assert(settled.revision != before.revision);
+    assert(!atomic_load(&s_brightness_temp_pending));
+    assert(atomic_load(&s_brightness_write_count) == writes + 1);
+    app_manager_keymap_revert_local(APP_MANAGER_KEY_HOME, APP_MANAGER_KEY_GESTURE_DOUBLE,
+                                    APP_MANAGER_KEY_ACTION_BRIGHTNESS_DOWN, previous);
+}
+
+static void test_brightness_preview_rollback(void)
+{
+    const app_manager_brightness_t saved = _wait_for_brightness(128);
+    const int writes = atomic_load(&s_brightness_write_count);
+    assert(app_manager_control_brightness_edit(saved.revision, 200, false) == ESP_OK);
+    _wait_for_count(&s_temp_brightness, 200);
+    atomic_store(&s_fail_next_brightness_commit, true);
+    assert(app_manager_control_brightness_edit(saved.revision, 200, true) == ESP_OK);
+    (void)_wait_for_brightness(saved.raw);
+    assert(atomic_load(&s_brightness_write_count) == writes);
+}
+
 static void _wait_for_flag_clear(atomic_bool *flag)
 {
     const int64_t deadline = _wait_deadline_ms();
@@ -860,6 +965,7 @@ static void _reset_mocks(void)
     atomic_store(&s_fail_screen_resume, false);
     atomic_store(&s_fail_screen_commit, false);
     atomic_store(&s_fail_brightness_restore, false);
+    atomic_store(&s_fail_next_brightness_commit, false);
     atomic_store(&s_partial_fail_screen_suspend, false);
     atomic_store(&s_partial_fail_screen_resume, false);
     atomic_store(&s_block_screen_suspend, false);
@@ -867,6 +973,8 @@ static void _reset_mocks(void)
     atomic_store(&s_block_failed_ui_post, false);
     atomic_store(&s_failed_ui_post_entered, false);
     atomic_store(&s_fail_nv_write, false);
+    atomic_store(&s_block_brightness_write, false);
+    atomic_store(&s_brightness_write_count, 0);
     atomic_store(&s_temp_brightness, 255);
     atomic_store(&s_hardware_brightness, 255);
     atomic_store(&s_trace_transition, false);
@@ -1037,18 +1145,10 @@ int main(void)
     assert(atomic_load(&s_temp_brightness) == 200);
 
     assert(app_manager_screen_set_brightness(128) == ESP_OK);
-    for (int i = 0; i < CONTROL_TEST_WAIT_MS &&
-            app_manager_screen_get_brightness() != 128; i++)
-    {
-        usleep(1000);
-    }
-    assert(app_manager_screen_get_brightness() == 128);
-    assert(s_nv_brightness_valid && s_nv_brightness == 128);
+    test_brightness_preview_rollback();
     atomic_store(&s_fail_nv_write, true);
     assert(app_manager_screen_set_brightness(100) == ESP_OK);
-    usleep(20000);
-    assert(app_manager_screen_get_brightness() == 128);
-    assert(atomic_load(&s_hardware_brightness) == 128);
+    (void)_wait_for_brightness(128);
     atomic_store(&s_fail_nv_write, false);
 
     for (int i = 0; i < 64; i++)
@@ -1057,14 +1157,7 @@ int main(void)
                ESP_OK);
     }
     assert(app_manager_screen_set_brightness(137) == ESP_OK);
-    for (int i = 0; i < CONTROL_TEST_WAIT_MS &&
-            app_manager_screen_get_brightness() != 137; i++)
-    {
-        usleep(1000);
-    }
-    assert(app_manager_screen_get_brightness() == 137);
-    assert(s_nv_brightness_valid && s_nv_brightness == 137);
-    assert(atomic_load(&s_hardware_brightness) == 137);
+    test_brightness_editor_conflicts();
 
     assert(app_manager_pm_set_timeout_ms(10000) == ESP_ERR_INVALID_ARG);
     assert(app_manager_pm_set_timeout_ms(-2) == ESP_ERR_INVALID_ARG);
@@ -2331,6 +2424,31 @@ int main(void)
                      s_input_user_data);
     usleep(50000);
     assert(s_fake_volume == (volume_before > 90 ? 100 : volume_before + 10));
+
+    /* A key at either limit cannot turn a transient preview into a boot setting.
+     * A pair of real key steps back to the same value revokes the old edit. */
+    const app_manager_control_center_ops_t editor =
+    {
+        .get_volume = _fake_get_volume,
+        .set_volume = _fake_set_volume_persisted,
+        .set_volume_persisted = _fake_set_volume_persisted,
+    };
+    uint8_t percent;
+    uint32_t revision;
+    const unsigned writes = s_volume_writes;
+    s_fake_volume = 100;
+    assert(app_manager_keymap_apply_audio(APP_MANAGER_KEY_ACTION_VOLUME_UP) == ESP_OK);
+    s_fake_volume = 0;
+    assert(app_manager_keymap_apply_audio(APP_MANAGER_KEY_ACTION_VOLUME_DOWN) == ESP_OK);
+    assert(s_volume_writes == writes);
+    s_fake_volume = 65;
+    assert(app_manager_volume_read(&editor, &percent, &revision) == ESP_OK && percent == 65U);
+    assert(app_manager_keymap_apply_audio(APP_MANAGER_KEY_ACTION_VOLUME_UP) == ESP_OK);
+    assert(app_manager_keymap_apply_audio(APP_MANAGER_KEY_ACTION_VOLUME_DOWN) == ESP_OK);
+    assert(s_fake_volume == 65 && s_volume_writes == writes + 2U);
+    assert(app_manager_volume_edit(&editor, revision, 60U, false) == ESP_ERR_INVALID_STATE);
+    assert(app_manager_volume_edit(&editor, revision, 78U, true) == ESP_ERR_INVALID_STATE);
+    assert(s_fake_volume == 65 && s_volume_writes == writes + 2U);
 
     /* Long press bound to SCREEN_TOGGLE sleeps the panel; the next power
      * gesture only wakes and never runs the bound single-click action. */

@@ -15,6 +15,7 @@
 - 查询：`app_manager_is_actived()`、`app_manager_get_active_app_id()`、`app_page_is_actived()`、`app_manager_is_page_present()`、`app_manager_is_all_closed()`、`app_manager_get_running_apps()`、`app_manager_get_recent_tasks()`、`app_manager_is_transitioning()`。
 - 系统表面：`app_manager_control_center_show()` / `app_manager_control_center_hide()` / `app_manager_control_center_is_visible()` / `app_manager_control_center_set_enabled()` / `app_manager_control_center_is_enabled()`。任务切换器由导航系统命令驱动，其 `show()` / `is_visible()` 只存在于 `src/app_manager_task_switcher.h`。
 - 边缘返回：`app_manager_back_gesture_set_enabled()` / `app_manager_back_gesture_is_enabled()`。
+- `app_manager_level_editor_open_async()` 在当前界面上打开系统音量或亮度调节页。返回时回到原入口。
 - 页面上下文访问器：`app_manager_this_page_memory()` / `app_manager_this_page_userdata()` / `app_manager_this_page_screen()` / `app_manager_this_page_arguments()` / `app_manager_this_page_report_cleanup_error()`。
 - Screen 控制：`app_manager_screen_suspend()` / `app_manager_screen_resume()` / `app_manager_screen_is_suspended()`、`app_manager_display_commit_initial()`、`app_manager_startup_commit()`、`app_manager_screen_set_brightness()` / `app_manager_screen_set_brightness_temp()` / `app_manager_screen_get_brightness()`、`app_manager_factory_reset_persisted_state()`。
 - 输入与 PM：`app_manager_input_inject()`，以及 `app_manager_pm_*` 请求、通知、状态、超时/待机延迟、待机能力查询与 standby commit 钩子。

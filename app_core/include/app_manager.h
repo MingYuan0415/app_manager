@@ -175,6 +175,14 @@ esp_err_t app_manager_back_gesture_set_enabled(bool enabled);
  */
 bool app_manager_back_gesture_is_enabled(void);
 
+/**
+ * @brief Open a single full-screen adjustment over the current page or overview.
+ * @param level selects speaker volume or display brightness.
+ * @return ESP_OK on queue admission, otherwise an argument or admission error.
+ * @note Back returns to the source. Only a changed, completed drag commits.
+ */
+esp_err_t app_manager_level_editor_open_async(app_manager_level_t level);
+
 /** @brief Height in pixels reserved for the control-center pull gesture. */
 #define APP_MANAGER_CONTROL_CENTER_BAND_HEIGHT 52
 

@@ -90,6 +90,7 @@ typedef struct app_manager_back_gesture_state
     bool indicator_shape_valid;
     bool read_cb_installed;
     bool touch_pressed;
+    bool tap_cancelled;
     bool ignore_until_release;
     app_manager_back_gesture_phase_t phase;
     app_manager_back_gesture_side_t side;
@@ -346,7 +347,7 @@ static bool _back_gesture_overlay_visible(
         }
         return true;
     }
-    if (app_manager_control_center_is_visible())
+    if (app_manager_control_center_has_detail() || app_manager_control_center_is_visible())
     {
         if (target != NULL)
         {
@@ -618,7 +619,7 @@ static void _back_gesture_release(void)
         s_gesture.phase = APP_MANAGER_GESTURE_IDLE;
         if (overlay == APP_MANAGER_GESTURE_OVERLAY_CONTROL_CENTER)
         {
-            const esp_err_t result = app_manager_control_center_hide();
+            const esp_err_t result = app_manager_control_center_back();
             if (result != ESP_OK)
             {
                 LOG_W("control center dismiss failed: %d", (int)result);
@@ -709,7 +710,6 @@ static bool _back_gesture_begin(const lv_point_t *point)
     s_gesture.overlay_target = overlay;
     s_gesture.side = left_edge ? APP_MANAGER_GESTURE_SIDE_LEFT :
                      APP_MANAGER_GESTURE_SIDE_RIGHT;
-    s_gesture.start_point = *point;
     s_gesture.indicator_y = _back_gesture_clamp(
                                 point->y -
                                 APP_MANAGER_GESTURE_INDICATOR_HEIGHT / 2,
@@ -782,6 +782,15 @@ static void _back_gesture_move(const lv_point_t *point)
 
 static void _back_gesture_touch_sample(bool pressed, const lv_point_t *point)
 {
+    /* LVGL still clicks a wide button after a drag within its bounds. The
+     * read callback sees every sample, including slow drags and reversals
+     * that cannot be detected from the release position alone. */
+    if (s_gesture.touch_pressed &&
+            (abs(point->x - s_gesture.start_point.x) > s_gesture.direction_slop ||
+             abs(point->y - s_gesture.start_point.y) > s_gesture.direction_slop))
+    {
+        s_gesture.tap_cancelled = true;
+    }
     if (!pressed)
     {
         /* Repeated RELEASED samples are normal while the read timer is idle.
@@ -801,6 +810,7 @@ static void _back_gesture_touch_sample(bool pressed, const lv_point_t *point)
     if (!s_gesture.touch_pressed)
     {
         s_gesture.touch_pressed = true;
+        s_gesture.start_point = *point;
         if (s_gesture.ignore_until_release)
         {
             return;
@@ -830,8 +840,21 @@ static void _back_gesture_read_cb(lv_indev_t *indev, lv_indev_data_t *data)
 
 static void _back_gesture_indev_event(lv_event_t *event)
 {
-    if (lv_event_get_code(event) != LV_EVENT_INDEV_RESET ||
-            s_gesture.cancelling)
+    const lv_event_code_t code = lv_event_get_code(event);
+    if (code == LV_EVENT_PRESSED)
+    {
+        s_gesture.tap_cancelled = s_gesture.ignore_until_release;
+        return;
+    }
+    /* Preserve PRESSING, RELEASED and scroll events for continuous controls. */
+    if (s_gesture.tap_cancelled && (code == LV_EVENT_CLICKED ||
+                                    code == LV_EVENT_SHORT_CLICKED || code == LV_EVENT_LONG_PRESSED ||
+                                    code == LV_EVENT_LONG_PRESSED_REPEAT))
+    {
+        lv_indev_stop_processing(s_gesture.touch);
+        return;
+    }
+    if (code != LV_EVENT_INDEV_RESET || s_gesture.cancelling)
     {
         return;
     }
@@ -1036,7 +1059,7 @@ esp_err_t app_manager_back_gesture_init(lv_display_t *display,
     lv_indev_set_read_cb(touch, _back_gesture_read_cb);
     s_gesture.read_cb_installed = true;
     if (lv_indev_add_event_cb(touch, _back_gesture_indev_event,
-                              LV_EVENT_INDEV_RESET, NULL) == NULL)
+                              LV_EVENT_ALL, NULL) == NULL)
     {
         result = ESP_ERR_NO_MEM;
         goto fail;

@@ -525,7 +525,7 @@ esp_err_t app_manager_screen_set_brightness(uint8_t brightness)
     control_command_t command =
     {
         .type = CONTROL_SET_BRIGHTNESS,
-        .data.brightness = brightness,
+        .data.brightness.raw = brightness,
     };
     return app_manager_control_post(command);
 }
@@ -535,20 +535,23 @@ esp_err_t app_manager_screen_set_brightness_temp(uint8_t brightness)
     control_command_t command =
     {
         .type = CONTROL_SET_BRIGHTNESS_TEMP,
-        .data.brightness = brightness,
+        .data.brightness.raw = brightness,
+    };
+    return app_manager_control_post(command);
+}
+
+esp_err_t app_manager_control_brightness_edit(uint32_t revision, uint8_t raw, bool commit)
+{
+    control_command_t command =
+    {
+        .type = commit ? CONTROL_SET_BRIGHTNESS : CONTROL_SET_BRIGHTNESS_TEMP,
+        .data.brightness = {.revision = revision, .raw = raw, .editor = true},
     };
     return app_manager_control_post(command);
 }
 
 uint8_t app_manager_screen_get_brightness(void)
 {
-    if (!app_manager_control_access_begin())
-    {
-        return UINT8_MAX;
-    }
-    xSemaphoreTake(s_state_lock, portMAX_DELAY);
-    uint8_t brightness = s_brightness;
-    xSemaphoreGive(s_state_lock);
-    app_manager_control_access_end();
-    return brightness;
+    app_manager_brightness_t snapshot;
+    return app_manager_control_brightness_read(&snapshot) == ESP_OK ? snapshot.raw : UINT8_MAX;
 }

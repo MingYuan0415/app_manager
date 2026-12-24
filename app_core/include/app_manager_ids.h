@@ -49,11 +49,15 @@
 
 /* Shared system UI image semantic IDs. The App resource header aliases these
  * values so a product-wide glyph renumbering has one owner. */
+#define APP_MANAGER_IMAGE_UI_CLOSE      0x5781U
+#define APP_MANAGER_IMAGE_UI_TRASH      0x5783U
 #define APP_MANAGER_IMAGE_UI_VOLUME     0x5785U
 #define APP_MANAGER_IMAGE_UI_BLUETOOTH  0x5787U
 #define APP_MANAGER_IMAGE_UI_WIFI       0x5788U
 #define APP_MANAGER_IMAGE_UI_BRIGHTNESS 0x578AU
 #define APP_MANAGER_IMAGE_UI_POWER      0x578BU
 #define APP_MANAGER_IMAGE_UI_STANDBY    0x578CU
+#define APP_MANAGER_IMAGE_UI_BACK       0x5792U
+#define APP_MANAGER_IMAGE_UI_MUTE       0x579FU
 
 #endif /* __APP_MANAGER_IDS_H__ */

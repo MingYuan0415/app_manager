@@ -13,6 +13,7 @@
 #include "app_manager.h"
 #include "app_manager_back_gesture.h"
 #include "app_manager_control_center.h"
+#include "app_manager_control_detail.h"
 #include "app_manager_lifecycle.h"
 #include "app_manager_mailbox.h"
 #include "app_manager_navigation.h"
@@ -20,6 +21,7 @@
 #include "app_theme_colors.h"
 
 #include <stdatomic.h>
+#include <stdio.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
@@ -32,8 +34,7 @@
 #define CC_DISMISS_STRIP_H   52
 #define CC_HEADER_HEIGHT     52
 #define CC_ROW_GAP           8
-#define CC_LEVEL_ROW_HEIGHT  84
-#define CC_LEVEL_TRACK_H     16
+#define CC_LEVEL_ROW_HEIGHT  64
 #define CC_TILE_HEIGHT       76
 #define CC_ACTION_HEIGHT     56
 #define CC_CONTROL_HEIGHT    (CC_HEADER_HEIGHT + CC_TILE_HEIGHT + 2 * CC_LEVEL_ROW_HEIGHT + \
@@ -41,14 +42,6 @@
 #define CC_VALUE_LABEL_W     80
 #define CC_POLL_MS           1000U
 #define CC_CARD_MOUNT_RETRY_LIMIT 3U
-/* Applying the speaker level is a synchronous codec control transfer (one I2C
- * register write, ~0.3 ms at the 100 kHz bus the codec opens with) taken under
- * the audio service lock, so a drag that crosses 100 steps would otherwise hold
- * that lock 100 times inside render callbacks. 60 ms keeps the audible change
- * continuous while capping the rate; the label still updates on every step.
- * Nothing in this path persists: storage is written once per drag through
- * set_volume_persisted, matching how brightness keeps its NVS write on release. */
-#define CC_VOLUME_APPLY_MS   60U
 #define CC_CARD_SLOT_MAX     APP_MANAGER_CONTROL_CENTER_CARD_MAX
 #define CC_DISMISS_DRAG_PX   48
 #define CC_BOTTOM_SWIPE_PX   48
@@ -80,7 +73,6 @@ typedef struct cc_radio
     lv_obj_t *label;
     uint32_t icon_color;
     uint32_t label_color;
-    bool long_press_fired;
 } cc_radio_t;
 
 typedef struct cc_card_slot
@@ -124,6 +116,7 @@ typedef struct app_manager_control_center
      * buttons cannot receive a press while the surface is moving. */
     lv_obj_t *input_shield;
     lv_point_t page_press;
+    bool page_pressed;
     bool page_started_at_bottom;
     lv_point_t strip_press;
     int32_t progress;
@@ -133,26 +126,8 @@ typedef struct app_manager_control_center
     size_t mounted_card_count;
     lv_obj_t *clock_label;
     lv_obj_t *date_label;
-    lv_obj_t *brightness_slider;
     lv_obj_t *brightness_label;
-    bool brightness_dragging;
-    uint32_t brightness_commit_at;
-    lv_obj_t *volume_slider;
     lv_obj_t *volume_label;
-    bool volume_dragging;
-    uint8_t volume_applied;
-    /* Tick of the last accepted set_volume during a drag; CC_VOLUME_APPLY_MS
-     * gates the next one. */
-    uint32_t volume_apply_at;
-    /* Last level handed to the service during this drag and whether it was
-     * refused, so a release does not resend a level that just failed. */
-    uint8_t volume_attempted;
-    bool volume_attempt_failed;
-    /* Level already written to storage, so a release that lands on the same
-     * value does not write the codec and the key a second time. */
-    uint8_t volume_persisted;
-    bool volume_persisted_valid;
-    bool dismiss_latched;
     lv_obj_t *mute_label;
     cc_radio_t wifi;
     cc_radio_t bluetooth;
@@ -211,8 +186,8 @@ static bool _cc_surface_visible(void)
     return s_cc.state == CC_STATE_ENTERING || s_cc.state == CC_STATE_VISIBLE;
 }
 
-static lv_obj_t *_cc_icon(lv_obj_t *parent, uint32_t image_id, int32_t size,
-                          const char *fallback)
+lv_obj_t *app_manager_control_icon(lv_obj_t *parent, uint32_t image_id, int32_t size,
+                                   const char *fallback)
 {
     const lv_image_dsc_t *dsc = NULL;
     if (image_id != 0U && app_manager_get_image(image_id, &dsc) == ESP_OK && dsc != NULL)
@@ -221,11 +196,13 @@ static lv_obj_t *_cc_icon(lv_obj_t *parent, uint32_t image_id, int32_t size,
         if (image != NULL)
         {
             lv_obj_set_size(image, size, size);
-            /* An lv_image is clickable by default: left as the press target it
-             * would swallow the tile/row gesture and long-press would never
-             * reach the owner. */
+            /* The enclosing tile owns all presses. */
             lv_obj_set_clickable(image, false);
             lv_image_set_src(image, dsc);
+            if (dsc->header.w > 0U && dsc->header.w != (uint32_t)size)
+            {
+                lv_image_set_scale(image, (uint32_t)size * 256U / dsc->header.w);
+            }
             return image;
         }
     }
@@ -233,6 +210,7 @@ static lv_obj_t *_cc_icon(lv_obj_t *parent, uint32_t image_id, int32_t size,
     if (symbol != NULL)
     {
         lv_obj_set_style_text_font(symbol, LV_FONT_DEFAULT, 0);
+        lv_obj_set_style_text_color(symbol, lv_color_hex(APP_THEME_COLOR_INK), 0);
         lv_label_set_text(symbol,
                           fallback != NULL ? fallback : LV_SYMBOL_IMAGE);
     }
@@ -305,11 +283,27 @@ static void _cc_anim_start(int32_t from, int32_t to,
     (void)lv_anim_start(&animation);
 }
 
+static void _cc_idle_poll(void)
+{
+    /* Reuse the center's passive timer only while a cancelled audio preview
+     * is waiting for the service to return, even if the editor was standalone. */
+    if (s_cc.poll_timer != NULL)
+    {
+        if (app_manager_control_detail_recover_volume(&s_cc.ops))
+        {
+            lv_timer_pause(s_cc.poll_timer);
+        }
+        else
+        {
+            lv_timer_resume(s_cc.poll_timer);
+        }
+    }
+}
+
 static void _cc_finish_close(void)
 {
     _cc_reset_gesture();
-    s_cc.brightness_dragging = false;
-    s_cc.volume_dragging = false;
+    app_manager_control_detail_close();
     _cc_clear_cards();
     if (s_cc.panel != NULL)
     {
@@ -321,18 +315,15 @@ static void _cc_finish_close(void)
     }
     _cc_anim_apply(CC_ANIM_PROGRESS_MAX);
     _cc_set_state(CC_STATE_HIDDEN);
-    if (s_cc.poll_timer != NULL)
-    {
-        lv_timer_pause(s_cc.poll_timer);
-    }
+    _cc_idle_poll();
     _cc_refresh_band();
 }
 
 static void _cc_reset_gesture(void)
 {
+    s_cc.page_pressed = false;
     s_cc.page_started_at_bottom = false;
     s_cc.strip_dragging = false;
-    s_cc.dismiss_latched = false;
 }
 
 static void _cc_close_now(void)
@@ -405,38 +396,30 @@ static void _cc_touch_event(lv_event_t *event)
         return;
     }
     const lv_event_code_t code = lv_event_get_code(event);
-    if ((code == LV_EVENT_SHORT_CLICKED || code == LV_EVENT_CLICKED) &&
-            s_cc.dismiss_latched)
-    {
-        /* The dismissal was recognized on RELEASED. Consume the synthetic
-         * click produced by the same gesture so no card action can fire. */
-        lv_indev_stop_processing(indev);
-        return;
-    }
     if (code == LV_EVENT_INDEV_RESET)
     {
+        app_manager_control_detail_cancel();
         _cc_reset_gesture();
         return;
     }
-    if (s_cc.state != CC_STATE_VISIBLE || s_cc.panel == NULL)
+    if (s_cc.state != CC_STATE_VISIBLE || s_cc.panel == NULL || app_manager_control_center_has_detail())
     {
         return;
     }
     if (code == LV_EVENT_PRESSED)
     {
         lv_obj_t *active = lv_indev_get_active_obj();
-        s_cc.dismiss_latched = false;
-        s_cc.page_started_at_bottom = _cc_panel_contains(active) &&
-                                      lv_obj_get_scroll_bottom(s_cc.panel) <= 0;
+        s_cc.page_pressed = _cc_panel_contains(active);
+        s_cc.page_started_at_bottom = s_cc.page_pressed && lv_obj_get_scroll_bottom(s_cc.panel) <= 0;
         lv_indev_get_point(indev, &s_cc.page_press);
         return;
     }
-    if (code != LV_EVENT_RELEASED || !s_cc.page_started_at_bottom)
+    if (code != LV_EVENT_RELEASED || !s_cc.page_pressed)
     {
         return;
     }
 
-    s_cc.page_started_at_bottom = false;
+    s_cc.page_pressed = false;
     lv_point_t point;
     lv_indev_get_point(indev, &point);
     const int32_t upward = s_cc.page_press.y - point.y;
@@ -444,35 +427,21 @@ static void _cc_touch_event(lv_event_t *event)
     /* A page that starts at its end has no normal scroll left. A second
      * deliberate upward gesture is the dismissal signal; ordinary scrolling
      * and a gesture that merely reaches the end started above it. */
-    if (lv_indev_get_scroll_obj(indev) != NULL || s_cc.brightness_dragging ||
-            s_cc.volume_dragging || upward < CC_BOTTOM_SWIPE_PX ||
+    if (!s_cc.page_started_at_bottom || lv_indev_get_scroll_obj(indev) != NULL ||
+            upward < CC_BOTTOM_SWIPE_PX ||
             upward <= sideways || upward <= -sideways)
     {
         return;
     }
-    s_cc.dismiss_latched = true;
-    /* Let the widget receive RELEASED so LVGL clears LV_STATE_PRESSED. The
-     * following CLICKED event is consumed above while dismiss_latched is set. */
+    /* The pressed widget still receives RELEASED to clear its feedback. */
     _cc_close_animated();
 }
 
 static void _cc_activity_text(void)
 {
-    if (s_cc.mounted_card_count == 0U)
-    {
-        lv_obj_set_hidden(s_cc.activity_label, true);
-        return;
-    }
-    lv_obj_set_hidden(s_cc.activity_label, false);
-    if (lv_obj_get_scroll_y(s_cc.panel) > 0)
-    {
-        lv_label_set_text(s_cc.activity_label, "返回控制中心");
-    }
-    else
-    {
-        lv_label_set_text_fmt(s_cc.activity_label, "活动卡片 · %u",
-                              (unsigned)s_cc.mounted_card_count);
-    }
+    lv_obj_set_hidden(s_cc.activity_label, s_cc.mounted_card_count == 0U);
+    lv_label_set_text(s_cc.activity_label, lv_obj_get_scroll_y(s_cc.panel) > 0 ?
+                      LV_SYMBOL_UP : LV_SYMBOL_DOWN);
 }
 
 static void _cc_scroll_end(lv_event_t *event)
@@ -490,16 +459,14 @@ static void _cc_dismiss_strip_event(lv_event_t *event)
     }
     if (code == LV_EVENT_CLICKED)
     {
-        if (s_cc.mounted_card_count == 0U)
+        if (lv_obj_get_scroll_y(s_cc.panel) > 0)
         {
-            _cc_close_animated();
+            lv_obj_scroll_to_y(s_cc.panel, 0, LV_ANIM_OFF);
+            _cc_activity_text();
         }
         else
         {
-            const int32_t dest = lv_obj_get_scroll_y(s_cc.panel) > 0 ? 0 :
-                                 lv_obj_get_y(s_cc.card_section);
-            lv_obj_scroll_to_y(s_cc.panel, dest, LV_ANIM_OFF);
-            _cc_activity_text();
+            _cc_close_animated();
         }
         return;
     }
@@ -565,46 +532,81 @@ static void _cc_sheet_event(lv_event_t *event)
     _cc_close_animated();
 }
 
-static void _cc_screen_off_event(lv_event_t *event)
+/* The root also hosts standalone editors opened by an App. The underlying
+ * sheet stays mounted, including scroll offset and provider lifetimes. */
+static esp_err_t _cc_open_detail(app_control_detail_t task)
 {
-    (void)event;
-    if (s_cc.state != CC_STATE_VISIBLE)
+    if (!s_cc.initialized || app_manager_lifecycle_exclusive() ||
+            app_manager_task_switcher_is_visible() ||
+            (s_cc.state != CC_STATE_VISIBLE && s_cc.state != CC_STATE_HIDDEN))
+    {
+        return ESP_ERR_INVALID_STATE;
+    }
+    const esp_err_t result = app_manager_control_detail_show(s_cc.root, &s_cc.ops, task,
+        s_cc.width, s_cc.height);
+    if (result == ESP_OK)
+    {
+        _cc_reset_gesture();
+        s_cc.band_state = CC_BAND_IDLE;
+        if (s_cc.sheet != NULL)
+        {
+            lv_obj_set_hidden(s_cc.sheet, true);
+        }
+        lv_obj_set_hidden(s_cc.root, false);
+        _cc_refresh_band();
+    }
+    return result;
+}
+
+esp_err_t app_manager_control_center_edit(app_manager_level_t level)
+{
+    return _cc_open_detail(level == APP_MANAGER_LEVEL_VOLUME ?
+                           APP_CONTROL_DETAIL_VOLUME : APP_CONTROL_DETAIL_BRIGHTNESS);
+}
+
+esp_err_t app_manager_control_center_back(void)
+{
+    if (!app_manager_control_center_has_detail())
+    {
+        return app_manager_control_center_hide();
+    }
+    app_manager_control_detail_close();
+    if (s_cc.state == CC_STATE_VISIBLE)
+    {
+        _cc_refresh_values();
+        _cc_sync_cards();
+        lv_obj_set_hidden(s_cc.sheet, false);
+    }
+    else
+    {
+        lv_obj_set_hidden(s_cc.root, true);
+        _cc_idle_poll();
+    }
+    _cc_refresh_band();
+    return ESP_OK;
+}
+
+static void _cc_detail_event(lv_event_t *event)
+{
+    if (s_cc.state != CC_STATE_VISIBLE || app_manager_control_center_has_detail())
     {
         return;
     }
-    _cc_close_now();
-    if (app_manager_pm_request_screen_off() != ESP_OK)
+    const app_control_detail_t task = (app_control_detail_t)(uintptr_t)lv_event_get_user_data(event);
+    esp_err_t result;
+    if (task == APP_CONTROL_DETAIL_BRIGHTNESS || task == APP_CONTROL_DETAIL_VOLUME)
     {
-        LOG_W("screen-off request rejected");
+        result = app_manager_level_editor_open_async(task == APP_CONTROL_DETAIL_VOLUME ?
+            APP_MANAGER_LEVEL_VOLUME : APP_MANAGER_LEVEL_BRIGHTNESS);
     }
-}
-
-static void _cc_standby_event(lv_event_t *event)
-{
-    (void)event;
-    if (s_cc.state != CC_STATE_VISIBLE)
+    else
     {
-        return;
+        result = _cc_open_detail(task);
     }
-    _cc_close_now();
-    if (app_manager_pm_request_standby() != ESP_OK)
+    if (result != ESP_OK)
     {
-        LOG_W("standby request rejected");
+        LOG_W("control detail admission failed: %d", (int)result);
     }
-}
-
-static uint8_t _cc_brightness_raw(int32_t percent)
-{
-    if (percent < 0)
-    {
-        percent = 0;
-    }
-    else if (percent > 100)
-    {
-        percent = 100;
-    }
-    const int32_t span = UINT8_MAX - APP_MANAGER_SCREEN_BRIGHTNESS_MIN;
-    return (uint8_t)(APP_MANAGER_SCREEN_BRIGHTNESS_MIN + (percent * span + 50) / 100);
 }
 
 static void _cc_set_text(lv_obj_t *label, const char *text)
@@ -615,133 +617,6 @@ static void _cc_set_text(lv_obj_t *label, const char *text)
     }
 }
 
-/* Brightness previews through the temporary setter while the finger moves and
- * commits once on release, mirroring the speaker row. Both rows now share the
- * same 0..100 % scale and the same value-label position; the raw hardware
- * floor is applied only in _cc_brightness_raw(). */
-static void _cc_brightness_event(lv_event_t *event)
-{
-    if (s_cc.brightness_slider == NULL || s_cc.state != CC_STATE_VISIBLE)
-    {
-        return;
-    }
-    const lv_event_code_t code = lv_event_get_code(event);
-    if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST)
-    {
-        if (!s_cc.brightness_dragging)
-        {
-            return;
-        }
-        s_cc.brightness_dragging = false;
-        const int32_t percent =
-            lv_slider_get_value(s_cc.brightness_slider);
-        if (app_manager_screen_set_brightness(
-                    _cc_brightness_raw(percent)) != ESP_OK)
-        {
-            LOG_W("brightness commit rejected");
-            return;
-        }
-        s_cc.brightness_commit_at = lv_tick_get();
-        return;
-    }
-    if (code != LV_EVENT_VALUE_CHANGED)
-    {
-        return;
-    }
-    s_cc.brightness_dragging = true;
-    const int32_t percent = lv_slider_get_value(s_cc.brightness_slider);
-    lv_label_set_text_fmt(s_cc.brightness_label, "%d%%", (int)percent);
-    if (app_manager_screen_set_brightness_temp(
-                _cc_brightness_raw(percent)) != ESP_OK)
-    {
-        LOG_W("brightness preview rejected");
-    }
-}
-
-/* Send the level to the service. The label already shows it, so a rejected
- * request keeps the knob where the user put it and leaves volume_applied stale;
- * the next poll then re-syncs the row from the service instead of the label
- * claiming a level that never applied. */
-static void _cc_volume_apply(uint8_t percent)
-{
-    if (percent == s_cc.volume_applied)
-    {
-        return;
-    }
-    const esp_err_t result = s_cc.ops.set_volume(percent);
-    s_cc.volume_attempted = percent;
-    s_cc.volume_attempt_failed = result != ESP_OK;
-    if (result == ESP_OK)
-    {
-        s_cc.volume_applied = percent;
-    }
-    /* Stamp every attempt, refused or not, so a failing service is not retried
-     * on every knob step. volume_applied stays stale on failure, which is what
-     * lets the poll recover the row. */
-    s_cc.volume_apply_at = lv_tick_get();
-}
-
-static void _cc_volume_settle(uint8_t percent)
-{
-    if (s_cc.volume_attempt_failed && percent == s_cc.volume_attempted)
-    {
-        return;
-    }
-    if (s_cc.ops.set_volume_persisted == NULL ||
-            (s_cc.volume_persisted_valid && percent == s_cc.volume_persisted))
-    {
-        _cc_volume_apply(percent);
-        return;
-    }
-    if (s_cc.ops.set_volume_persisted(percent) == ESP_OK)
-    {
-        s_cc.volume_applied = percent;
-        s_cc.volume_persisted = percent;
-        s_cc.volume_persisted_valid = true;
-    }
-}
-
-/* The speaker level is applied as the knob moves: unlike brightness there is
- * no preview API, and the audible change is the only feedback beyond the value
- * label. The value label therefore tracks every step, while the codec write is
- * rate-limited to CC_VOLUME_APPLY_MS and always forced on release. */
-static void _cc_volume_event(lv_event_t *event)
-{
-    if (s_cc.volume_slider == NULL || s_cc.state != CC_STATE_VISIBLE)
-    {
-        return;
-    }
-    const lv_event_code_t code = lv_event_get_code(event);
-    if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST)
-    {
-        if (s_cc.volume_dragging)
-        {
-            s_cc.volume_dragging = false;
-            _cc_volume_settle((uint8_t)lv_slider_get_value(s_cc.volume_slider));
-        }
-        return;
-    }
-    if (code != LV_EVENT_VALUE_CHANGED ||
-            lv_obj_has_state(s_cc.volume_slider, LV_STATE_DISABLED))
-    {
-        return;
-    }
-    if (!s_cc.volume_dragging)
-    {
-        s_cc.volume_attempt_failed = false;
-    }
-    s_cc.volume_dragging = true;
-    const uint8_t percent = (uint8_t)lv_slider_get_value(s_cc.volume_slider);
-    lv_label_set_text_fmt(s_cc.volume_label, "%u%%", (unsigned)percent);
-    if (lv_tick_get() - s_cc.volume_apply_at >= CC_VOLUME_APPLY_MS)
-    {
-        _cc_volume_apply(percent);
-    }
-}
-
-/* Long-press destination for one control. The request uses the ordinary
- * navigation gateway, whose execution hides the control center before the
- * Settings page is prepared, so the surface is never left under it. */
 static void _cc_open_settings(const char *page_id)
 {
     const app_manager_nav_request_t request =
@@ -762,62 +637,31 @@ static void _cc_open_settings(const char *page_id)
     }
 }
 
-/* The brightness row is normally owned by the drag. Reading it back on the
- * poll keeps it honest after another owner changes the panel level, and gives
- * the open path a single conversion from raw hardware units to percent. */
-static void _cc_refresh_brightness(void)
+static void _cc_refresh_level(lv_obj_t *label, bool sound)
 {
-    if (s_cc.brightness_dragging || lv_tick_get() - s_cc.brightness_commit_at < CC_POLL_MS)
-    {
-        return;
-    }
-    const uint8_t raw = app_manager_screen_get_brightness();
-    const int32_t percent = app_manager_screen_brightness_percent(raw);
-    if (lv_slider_get_value(s_cc.brightness_slider) != percent ||
-            lv_label_get_text(s_cc.brightness_label)[0] == '\0')
-    {
-        lv_slider_set_value(s_cc.brightness_slider, percent, LV_ANIM_OFF);
-        lv_label_set_text_fmt(s_cc.brightness_label, "%d%%", (int)percent);
-    }
-}
-
-/* The speaker row mirrors the service: a rejected or externally changed level
- * (another owner, an error path) is picked up on the next poll. A drag in
- * progress owns the knob, so the poll must not fight it. */
-static void _cc_refresh_volume(void)
-{
-    if (s_cc.volume_slider == NULL || s_cc.volume_dragging)
+    if (label == NULL)
     {
         return;
     }
     uint8_t percent = 0U;
-    if (s_cc.ops.get_volume(&percent) != ESP_OK)
+    lv_obj_t *button = lv_obj_get_parent(label);
+    if (sound)
     {
-        /* No audio path (board without a codec, service still starting):
-         * grey the control rather than let a drag pretend to work. */
-        lv_obj_add_state(s_cc.volume_slider, LV_STATE_DISABLED);
-        lv_slider_set_value(s_cc.volume_slider, 0, LV_ANIM_OFF);
-        _cc_set_text(s_cc.volume_label, "--");
-        return;
+        if (s_cc.ops.get_volume(&percent) != ESP_OK || percent > 100U)
+        {
+            lv_obj_add_state(button, LV_STATE_DISABLED);
+            _cc_set_text(label, "--");
+            return;
+        }
     }
-    const bool was_disabled = lv_obj_has_state(s_cc.volume_slider, LV_STATE_DISABLED);
-    lv_obj_remove_state(s_cc.volume_slider, LV_STATE_DISABLED);
-    if (percent > 100U)
+    else
     {
-        percent = 100U;
+        percent = app_manager_screen_brightness_percent(app_manager_screen_get_brightness());
     }
-    s_cc.volume_applied = percent;
-    /* A refused request leaves the knob where the finger put it, so the row
-     * would otherwise show a level the codec never took. Compare against the
-     * knob, not against the cached value, or a rejection between two drags
-     * stays invisible. */
-    if (was_disabled || lv_slider_get_value(s_cc.volume_slider) != (int32_t)percent ||
-            lv_label_get_text(s_cc.volume_label)[0] == '\0')
-    {
-        lv_slider_set_value(s_cc.volume_slider, (int32_t)percent,
-                            LV_ANIM_OFF);
-        lv_label_set_text_fmt(s_cc.volume_label, "%u%%", (unsigned)percent);
-    }
+    lv_obj_remove_state(button, LV_STATE_DISABLED);
+    char text[8];
+    (void)snprintf(text, sizeof(text), "%u%%", (unsigned)percent);
+    _cc_set_text(label, text);
 }
 
 static void _cc_refresh_mute(void)
@@ -828,7 +672,8 @@ static void _cc_refresh_mute(void)
     }
     lv_obj_t *button = lv_obj_get_parent(s_cc.mute_label);
     bool muted = false;
-    if ((s_cc.volume_slider != NULL && lv_obj_has_state(s_cc.volume_slider, LV_STATE_DISABLED)) ||
+    if ((s_cc.volume_label != NULL &&
+            lv_obj_has_state(lv_obj_get_parent(s_cc.volume_label), LV_STATE_DISABLED)) ||
             s_cc.ops.get_mute(&muted) != ESP_OK)
     {
         lv_obj_add_state(button, LV_STATE_DISABLED);
@@ -846,22 +691,6 @@ static void _cc_refresh_mute(void)
         lv_obj_remove_state(button, LV_STATE_CHECKED);
     }
     _cc_set_text(s_cc.mute_label, muted ? "已静音" : "静音");
-}
-
-static void _cc_mute_event(lv_event_t *event)
-{
-    (void)event;
-    if (s_cc.state != CC_STATE_VISIBLE)
-    {
-        return;
-    }
-    bool muted = false;
-    if (s_cc.ops.get_mute(&muted) == ESP_OK && s_cc.ops.set_mute(!muted) != ESP_OK)
-    {
-        lv_label_set_text(s_cc.mute_label, "失败");
-        return;
-    }
-    _cc_refresh_mute();
 }
 
 static bool _cc_radio_busy(const cc_radio_t *radio)
@@ -925,47 +754,11 @@ static void _cc_refresh_radio(cc_radio_t *radio)
 
 static void _cc_radio_event(lv_event_t *event)
 {
-    cc_radio_t *radio = lv_event_get_user_data(event);
-    if (s_cc.state != CC_STATE_VISIBLE)
+    const cc_radio_t *radio = lv_event_get_user_data(event);
+    if (s_cc.state == CC_STATE_VISIBLE && !_cc_radio_busy(radio))
     {
-        return;
-    }
-    const lv_event_code_t code = lv_event_get_code(event);
-    if (code == LV_EVENT_PRESSED)
-    {
-        radio->long_press_fired = false;
-    }
-    else if (code == LV_EVENT_LONG_PRESSED && lv_obj_has_state(radio->button, LV_STATE_PRESSED))
-    {
-        radio->long_press_fired = true;
         _cc_open_settings(radio == &s_cc.wifi ? APP_MANAGER_ID_SETTINGS_WIFI :
                           APP_MANAGER_ID_SETTINGS_BLUETOOTH);
-    }
-    else if (code == LV_EVENT_CLICKED && !radio->long_press_fired && !_cc_radio_busy(radio))
-    {
-        app_manager_radio_state_t state;
-        if (_cc_read_radio(radio, &state, NULL) == ESP_OK)
-        {
-            const bool enable = state == APP_MANAGER_RADIO_OFF;
-            const esp_err_t result = radio == &s_cc.wifi ? s_cc.ops.set_wifi(enable) :
-                                     s_cc.ops.set_bluetooth(enable);
-            if (result != ESP_OK)
-            {
-                lv_label_set_text(radio->label, "未切换");
-                return;
-            }
-        }
-        _cc_refresh_radio(radio);
-    }
-}
-
-static void _cc_row_long_press(lv_event_t *event)
-{
-    if (s_cc.state == CC_STATE_VISIBLE && lv_event_get_target(event) ==
-            lv_event_get_current_target(event) &&
-            lv_obj_has_state(lv_event_get_target_obj(event), LV_STATE_PRESSED))
-    {
-        _cc_open_settings(lv_event_get_user_data(event));
     }
 }
 
@@ -980,15 +773,23 @@ static void _cc_refresh_values(void)
     _cc_set_text(s_cc.date_label, synced ? date_text : "时间未同步");
     _cc_refresh_radio(&s_cc.wifi);
     _cc_refresh_radio(&s_cc.bluetooth);
-    _cc_refresh_brightness();
-    _cc_refresh_volume();
+    _cc_refresh_level(s_cc.brightness_label, false);
+    _cc_refresh_level(s_cc.volume_label, true);
     _cc_refresh_mute();
 }
 
 static void _cc_poll_cb(lv_timer_t *timer)
 {
-    (void)timer;
-    if (_cc_surface_visible())
+    const bool recovered = app_manager_control_detail_recover_volume(&s_cc.ops);
+    if (s_cc.state == CC_STATE_HIDDEN)
+    {
+        if (recovered)
+        {
+            lv_timer_pause(timer);
+        }
+        return;
+    }
+    if (_cc_surface_visible() && !app_manager_control_center_has_detail())
     {
         _cc_refresh_values();
         _cc_sync_cards();
@@ -1267,10 +1068,10 @@ static void _cc_tile(lv_obj_t *parent, cc_radio_t *radio, const char *title,
     lv_obj_set_flex_align(button, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
     lv_obj_set_style_pad_hor(button, 16, 0);
     lv_obj_set_style_pad_row(button, 4, 0);
-    lv_obj_add_event_cb(button, _cc_radio_event, LV_EVENT_ALL, radio);
+    lv_obj_add_event_cb(button, _cc_radio_event, LV_EVENT_CLICKED, radio);
 
     lv_obj_t *heading = _cc_box(button, LV_SIZE_CONTENT, true);
-    radio->icon = _cc_icon(heading, image_id, 24, fallback);
+    radio->icon = app_manager_control_icon(heading, image_id, 24, fallback);
     _cc_label(heading, APP_THEME_FONT_BODY, APP_THEME_COLOR_INK, title);
     radio->label = _cc_label(button, APP_THEME_FONT_SMALL, APP_THEME_COLOR_INK_SOFT, "");
     lv_obj_set_width(radio->label, LV_PCT(100));
@@ -1297,90 +1098,47 @@ static void _cc_build_radios(lv_obj_t *page)
     }
 }
 
-static void _cc_track_input(lv_event_t *event)
-{
-    const lv_event_code_t code = lv_event_get_code(event);
-    if ((code == LV_EVENT_PRESSING || code == LV_EVENT_PRESS_LOST || code == LV_EVENT_RELEASED) &&
-            !lv_obj_has_state(lv_event_get_target_obj(event), LV_STATE_PRESSED))
-    {
-        lv_event_stop_processing(event);
-    }
-}
-
-static lv_obj_t *_cc_track(lv_obj_t *parent, uint32_t accent, lv_event_cb_t callback)
-{
-    lv_obj_t *slider = lv_slider_create(parent);
-    lv_obj_remove_style_all(slider);
-    lv_obj_set_size(slider, LV_PCT(100), CC_LEVEL_TRACK_H);
-    lv_obj_set_ext_click_area(slider, 18);
-    lv_slider_set_range(slider, 0, 100);
-    lv_obj_set_style_bg_color(slider, lv_color_hex(APP_THEME_COLOR_TRACK), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(slider, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_radius(slider, LV_RADIUS_CIRCLE, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(slider, lv_color_hex(accent), LV_PART_INDICATOR);
-    lv_obj_set_style_bg_opa(slider, LV_OPA_COVER, LV_PART_INDICATOR);
-    lv_obj_set_style_radius(slider, LV_RADIUS_CIRCLE, LV_PART_INDICATOR);
-    lv_obj_set_style_bg_color(slider, lv_color_hex(APP_THEME_COLOR_INK), LV_PART_KNOB);
-    lv_obj_set_style_bg_opa(slider, LV_OPA_COVER, LV_PART_KNOB);
-    lv_obj_set_style_radius(slider, LV_RADIUS_CIRCLE, LV_PART_KNOB);
-    lv_obj_set_style_pad_all(slider, 4, LV_PART_KNOB);
-    lv_obj_set_style_pad_all(slider, 8, LV_PART_KNOB | LV_STATE_PRESSED);
-    lv_obj_set_style_border_color(slider, lv_color_hex(APP_THEME_COLOR_VOID), LV_PART_KNOB);
-    lv_obj_set_style_border_width(slider, 3, LV_PART_KNOB);
-    lv_obj_set_style_bg_color(slider, lv_color_hex(APP_THEME_COLOR_INK_FAINT),
-                              LV_PART_INDICATOR | LV_STATE_DISABLED);
-    lv_obj_add_event_cb(slider, _cc_track_input, LV_EVENT_ALL | LV_EVENT_PREPROCESS, NULL);
-    lv_obj_add_event_cb(slider, callback, LV_EVENT_VALUE_CHANGED, NULL);
-    lv_obj_add_event_cb(slider, callback, LV_EVENT_RELEASED, NULL);
-    lv_obj_add_event_cb(slider, callback, LV_EVENT_PRESS_LOST, NULL);
-    return slider;
-}
-
 static void _cc_level_row(lv_obj_t *page, bool sound)
 {
-    const uint32_t accent = sound ? APP_THEME_COLOR_AZURE : APP_THEME_COLOR_AMBER;
-    lv_obj_t *row = _cc_box(page, CC_LEVEL_ROW_HEIGHT, false);
-    lv_obj_set_style_pad_hor(row, 16, 0);
-    lv_obj_set_style_pad_row(row, 8, 0);
-    lv_obj_set_style_radius(row, 20, 0);
-    lv_obj_set_style_bg_opa(row, LV_OPA_COVER, LV_STATE_PRESSED);
-    lv_obj_set_style_bg_color(row, lv_color_hex(APP_THEME_COLOR_PLUME), LV_STATE_PRESSED);
-    lv_obj_set_clickable(row, true);
-    lv_obj_set_press_lock(row, false);
-    lv_obj_add_event_cb(row, _cc_row_long_press, LV_EVENT_LONG_PRESSED,
-                        (void *)(sound ? APP_MANAGER_ID_SETTINGS_SOUND : APP_MANAGER_ID_SETTINGS_DISPLAY));
-    lv_obj_t *header = _cc_box(row, 44, true);
-    lv_obj_t *icon = _cc_icon(header, sound ? APP_MANAGER_IMAGE_UI_VOLUME :
-                              APP_MANAGER_IMAGE_UI_BRIGHTNESS, 26,
-                              sound ? LV_SYMBOL_VOLUME_MAX : LV_SYMBOL_IMAGE);
-    _cc_icon_color(icon, accent);
-    lv_obj_t *title = _cc_label(header, APP_THEME_FONT_BODY, APP_THEME_COLOR_INK,
+    const app_control_detail_t task = sound ? APP_CONTROL_DETAIL_VOLUME :
+                                      APP_CONTROL_DETAIL_BRIGHTNESS;
+    lv_obj_t *row = _cc_box(page, CC_LEVEL_ROW_HEIGHT, true);
+    lv_obj_t *button = _cc_button(row);
+    lv_obj_set_flex_flow(button, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(button, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_hor(button, 16, 0);
+    lv_obj_set_style_pad_column(button, 12, 0);
+    lv_obj_add_event_cb(button, _cc_detail_event, LV_EVENT_CLICKED, (void *)(uintptr_t)task);
+    lv_obj_t *icon = app_manager_control_icon(button, sound ? APP_MANAGER_IMAGE_UI_VOLUME :
+        APP_MANAGER_IMAGE_UI_BRIGHTNESS, 26,
+        sound ? LV_SYMBOL_VOLUME_MAX : LV_SYMBOL_IMAGE);
+    _cc_icon_color(icon, sound ? APP_THEME_COLOR_AZURE : APP_THEME_COLOR_AMBER);
+    lv_obj_t *title = _cc_label(button, APP_THEME_FONT_BODY, APP_THEME_COLOR_INK,
                                 sound ? "音量" : "亮度");
     lv_obj_set_flex_grow(title, 1);
-    lv_obj_t *value = _cc_label(header, APP_THEME_FONT_HEAD, APP_THEME_COLOR_INK, "");
+    lv_obj_t *value = _cc_label(button, APP_THEME_FONT_HEAD, APP_THEME_COLOR_INK, "");
     lv_obj_set_width(value, CC_VALUE_LABEL_W);
     lv_obj_set_style_text_align(value, LV_TEXT_ALIGN_RIGHT, 0);
+    _cc_icon_color(app_manager_control_icon(button, 0, 0, LV_SYMBOL_RIGHT), APP_THEME_COLOR_INK_FAINT);
     if (sound)
     {
         s_cc.volume_label = value;
-        s_cc.volume_slider = _cc_track(row, accent, _cc_volume_event);
     }
     else
     {
         s_cc.brightness_label = value;
-        s_cc.brightness_slider = _cc_track(row, accent, _cc_brightness_event);
     }
 }
 
 static lv_obj_t *_cc_action(lv_obj_t *parent, const char *title, uint32_t image_id,
-                            const char *fallback, lv_event_cb_t callback)
+                            const char *fallback, app_control_detail_t task)
 {
     lv_obj_t *button = _cc_button(parent);
     lv_obj_set_flex_flow(button, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(button, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_column(button, 4, 0);
-    lv_obj_add_event_cb(button, callback, LV_EVENT_CLICKED, NULL);
-    _cc_icon_color(_cc_icon(button, image_id, 22, fallback), APP_THEME_COLOR_INK_SOFT);
+    lv_obj_add_event_cb(button, _cc_detail_event, LV_EVENT_CLICKED, (void *)(uintptr_t)task);
+    _cc_icon_color(app_manager_control_icon(button, image_id, 22, fallback), APP_THEME_COLOR_INK_SOFT);
     return _cc_label(button, APP_THEME_FONT_SMALL, APP_THEME_COLOR_INK, title);
 }
 
@@ -1389,7 +1147,7 @@ static void _cc_build_actions(lv_obj_t *page)
     lv_obj_t *row = _cc_box(page, CC_ACTION_HEIGHT, true);
     if (s_cc.ops.get_mute != NULL && s_cc.ops.set_mute != NULL)
     {
-        s_cc.mute_label = _cc_action(row, "静音", 0, LV_SYMBOL_MUTE, _cc_mute_event);
+        s_cc.mute_label = _cc_action(row, "静音", APP_MANAGER_IMAGE_UI_MUTE, LV_SYMBOL_MUTE, APP_CONTROL_DETAIL_MUTE);
         lv_obj_t *mute = lv_obj_get_parent(s_cc.mute_label);
         lv_obj_set_style_bg_color(mute, lv_color_hex(APP_THEME_COLOR_AZURE_TINT), LV_STATE_CHECKED);
         lv_obj_set_style_border_color(mute, lv_color_hex(APP_THEME_COLOR_AZURE), LV_STATE_CHECKED);
@@ -1397,10 +1155,10 @@ static void _cc_build_actions(lv_obj_t *page)
         lv_obj_set_style_bg_color(mute, lv_color_hex(APP_THEME_COLOR_PLUME_HI),
                                   LV_STATE_CHECKED | LV_STATE_PRESSED);
     }
-    _cc_action(row, "熄屏", APP_MANAGER_IMAGE_UI_POWER, LV_SYMBOL_POWER, _cc_screen_off_event);
+    _cc_action(row, "熄屏", APP_MANAGER_IMAGE_UI_POWER, LV_SYMBOL_POWER, APP_CONTROL_DETAIL_OFF);
     if (app_manager_pm_is_standby_supported())
     {
-        _cc_action(row, "待机", APP_MANAGER_IMAGE_UI_STANDBY, LV_SYMBOL_PAUSE, _cc_standby_event);
+        _cc_action(row, "待机", APP_MANAGER_IMAGE_UI_STANDBY, LV_SYMBOL_PAUSE, APP_CONTROL_DETAIL_STANDBY);
     }
 }
 
@@ -1422,23 +1180,23 @@ static void _cc_build_page(void)
     lv_obj_set_style_pad_ver(page, tall ? 8 : 0, 0);
     lv_obj_set_style_pad_row(page, tall ? 12 : CC_ROW_GAP, 0);
     lv_obj_t *header = _cc_box(page, CC_HEADER_HEIGHT, true);
-    lv_obj_set_style_pad_hor(header, 8, 0);
-    lv_obj_set_flex_align(header, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER,
-                          LV_FLEX_ALIGN_CENTER);
-    s_cc.clock_label = _cc_label(header, APP_THEME_FONT_BIGL, APP_THEME_COLOR_INK, "");
+    s_cc.clock_label = _cc_label(header, APP_THEME_FONT_HEAD, APP_THEME_COLOR_INK, "");
     s_cc.date_label = _cc_label(header, APP_THEME_FONT_SMALL, APP_THEME_COLOR_INK_SOFT, "");
-    _cc_build_radios(page);
+    lv_obj_set_width(s_cc.date_label, 0);
+    lv_obj_set_flex_grow(s_cc.date_label, 1);
+    lv_obj_set_style_text_align(s_cc.date_label, LV_TEXT_ALIGN_RIGHT, 0);
+    s_cc.card_section = _cc_box(page, LV_SIZE_CONTENT, false);
+    lv_obj_set_hidden(s_cc.card_section, true);
+    s_cc.cards = _cc_box(s_cc.card_section, LV_SIZE_CONTENT, false);
+    lv_obj_set_style_pad_row(s_cc.cards, 12, 0);
+
     _cc_level_row(page, false);
     if (s_cc.ops.get_volume != NULL && s_cc.ops.set_volume != NULL)
     {
         _cc_level_row(page, true);
     }
+    _cc_build_radios(page);
     _cc_build_actions(page);
-    s_cc.card_section = _cc_box(page, LV_SIZE_CONTENT, false);
-    lv_obj_set_style_pad_ver(s_cc.card_section, 8, 0);
-    lv_obj_set_hidden(s_cc.card_section, true);
-    s_cc.cards = _cc_box(s_cc.card_section, LV_SIZE_CONTENT, false);
-    lv_obj_set_style_pad_row(s_cc.cards, 12, 0);
 }
 
 static void _cc_build_strip(void)
@@ -1454,6 +1212,7 @@ static void _cc_build_strip(void)
     lv_obj_set_style_bg_opa(strip, LV_OPA_COVER, LV_STATE_PRESSED);
     lv_obj_add_event_cb(strip, _cc_dismiss_strip_event, LV_EVENT_ALL, NULL);
     s_cc.activity_label = _cc_label(strip, APP_THEME_FONT_SMALL, APP_THEME_COLOR_AZURE, "");
+    lv_obj_set_style_text_font(s_cc.activity_label, LV_FONT_DEFAULT, 0);
     lv_obj_t *grip = lv_obj_create(strip);
     lv_obj_remove_style_all(grip);
     lv_obj_set_size(grip, 48, 4);
@@ -1509,15 +1268,7 @@ static void _cc_open(void)
         lv_timer_resume(s_cc.poll_timer);
     }
     _cc_reset_gesture();
-    s_cc.brightness_dragging = false;
-    s_cc.volume_dragging = false;
-    s_cc.volume_attempt_failed = false;
-    /* The stored level is unknown after a fresh open, so the first settle must
-     * always be written rather than assumed. */
-    s_cc.volume_persisted_valid = false;
-    /* A stale window from the previous session must not swallow the first
-     * step of the first drag after reopening. */
-    s_cc.volume_apply_at = lv_tick_get() - CC_VOLUME_APPLY_MS;
+    lv_obj_set_hidden(s_cc.sheet, false);
     _cc_refresh_values();
     _cc_sync_cards();
     _cc_anim_stop();
@@ -1538,7 +1289,7 @@ static void _cc_open(void)
 static bool _cc_band_ready(void)
 {
     return s_cc.initialized && s_cc.policy_enabled && !app_manager_lifecycle_exclusive() &&
-           s_cc.state == CC_STATE_HIDDEN &&
+           s_cc.state == CC_STATE_HIDDEN && !app_manager_control_center_has_detail() &&
            !app_manager_is_transitioning() &&
            app_manager_lifecycle_screen_mutation_allowed();
 }
@@ -1693,7 +1444,6 @@ esp_err_t app_manager_control_center_init(void *display, void *touch)
     atomic_store_explicit(&s_policy_published, saved_enabled,
                           memory_order_release);
     s_cc.touch = touch;
-    s_cc.brightness_commit_at = lv_tick_get() - CC_POLL_MS;
     s_cc.width = lv_display_get_horizontal_resolution(disp);
     s_cc.height = lv_display_get_vertical_resolution(disp);
     if (s_cc.width <= 0 || s_cc.height <= 0)
@@ -1761,6 +1511,8 @@ esp_err_t app_manager_control_center_deinit(void)
         s_cc.poll_timer = NULL;
     }
     _cc_anim_stop();
+    app_manager_control_detail_close();
+    (void)app_manager_control_detail_recover_volume(NULL);
     _cc_clear_cards();
     if (s_cc.root != NULL && lv_obj_is_valid(s_cc.root))
     {
@@ -1786,6 +1538,11 @@ esp_err_t app_manager_control_center_show(void)
     if (!s_cc.initialized || s_cc.root == NULL || app_manager_lifecycle_exclusive())
     {
         return ESP_ERR_INVALID_STATE;
+    }
+    if (app_manager_control_center_has_detail())
+    {
+        _cc_close_now();
+        return ESP_OK;
     }
     if (_cc_surface_visible())
     {

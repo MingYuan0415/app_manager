@@ -2,9 +2,8 @@
 
 # app_theme
 
-`app_theme` provides seven semantic font roles and the Emissive AMOLED color
-constants; it is the single source of fonts and colors shared by Apps and
-Pages.
+`app_theme` supplies seven semantic font roles and the Warm Dark palette to
+system surfaces and Apps on both AMOLED and IPS displays.
 
 See the parent [../README.md](../README.md) for the full design; this file only
 summarizes this module's own public API.
@@ -26,14 +25,14 @@ summarizes this module's own public API.
   values, panel titles), BIGL 36 (page titles), HUGE 56 (timer/result digits),
   TITLE 64 (weather temperature, clock), DISPLAY 96 (home clock).
 
-`include/app_theme_colors.h`: AMOLED color macros, including the canvas
-`APP_THEME_COLOR_VOID`; surfaces ordered by increasing brightness `PLUME`
-(cards) / `SHEET` (bottom sheets) / `PLUME_HI` (pressed, secondary fill) /
-`TRACK` (rings, sliders, switch tracks) plus `SUNKEN` / `HAIRLINE`; text `INK` /
-`INK_SOFT` / `INK_FAINT` / `ON_ACCENT`; accents `AZURE` (pressed state
-`AZURE_HI`) / `AMBER` / `MINT` / `CORAL`, plus the `*_TINT` variants premixed
-about 16% into VOID for selected and status backgrounds, requiring no alpha
-blending.
+`include/app_theme_colors.h` defines the black canvas (`VOID`), the warm
+surface sequence (`PLUME`, `SHEET`, `PLUME_HI` and `TRACK`), the recessed
+surface (`SUNKEN`) and dividers (`HAIRLINE`). `INK`, `INK_SOFT` and `INK_FAINT`
+form the text scale. Bright primary controls use dark `ON_ACCENT` content.
+
+The stable names `AZURE` and `AZURE_HI` identify apricot actions and their
+pressed fill. `AMBER`, `MINT` and `CORAL` identify caution, success and danger.
+The opaque `*_TINT` variants supply selected and status backgrounds.
 
 ## Configuration and Dependencies
 

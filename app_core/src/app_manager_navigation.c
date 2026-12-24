@@ -322,9 +322,9 @@ static void _navigation_execute_system_back(navigation_command_t *command)
         _navigation_complete(ESP_OK, command);
         return;
     }
-    if (app_manager_control_center_is_visible())
+    if (app_manager_control_center_has_detail() || app_manager_control_center_is_visible())
     {
-        _navigation_complete(app_manager_control_center_hide(), command);
+        _navigation_complete(app_manager_control_center_back(), command);
         return;
     }
     if (app_manager_back_gesture_modal_sheet_active())
@@ -424,8 +424,21 @@ static void _navigation_execute(void *context)
     app_manager_back_gesture_navigation_begin();
     app_manager_navigation_finish_transition();
 
+    if (command->system_op == APP_MANAGER_NAV_SYSTEM_VOLUME ||
+            command->system_op == APP_MANAGER_NAV_SYSTEM_BRIGHTNESS)
+    {
+        system_result = app_manager_control_center_edit(
+                            command->system_op == APP_MANAGER_NAV_SYSTEM_VOLUME ?
+                            APP_MANAGER_LEVEL_VOLUME : APP_MANAGER_LEVEL_BRIGHTNESS);
+        _navigation_complete(system_result, command);
+        return;
+    }
     if (command->system_op == APP_MANAGER_NAV_SYSTEM_TASK_SWITCHER_SHOW)
     {
+        if (app_manager_control_center_has_detail())
+        {
+            (void)app_manager_control_center_back();
+        }
         system_result = app_manager_task_switcher_show();
         _navigation_complete(system_result, command);
         return;
@@ -897,6 +910,17 @@ access_end:
     }
     _navigation_access_end();
     return result;
+}
+
+esp_err_t app_manager_level_editor_open_async(app_manager_level_t level)
+{
+    if (level != APP_MANAGER_LEVEL_VOLUME && level != APP_MANAGER_LEVEL_BRIGHTNESS)
+    {
+        return ESP_ERR_INVALID_ARG;
+    }
+    return app_manager_navigation_submit_system_op(
+               level == APP_MANAGER_LEVEL_VOLUME ? APP_MANAGER_NAV_SYSTEM_VOLUME :
+               APP_MANAGER_NAV_SYSTEM_BRIGHTNESS, NULL, NULL);
 }
 
 esp_err_t app_manager_navigation_submit_system_op(

@@ -46,6 +46,22 @@ esp_err_t app_manager_control_center_show(void)
     return host_control_center_show_result;
 }
 
+esp_err_t app_manager_control_center_edit(app_manager_level_t level)
+{
+    (void)level;
+    return ESP_OK;
+}
+
+bool app_manager_control_center_has_detail(void)
+{
+    return false;
+}
+
+esp_err_t app_manager_control_center_back(void)
+{
+    return app_manager_control_center_hide();
+}
+
 esp_err_t app_manager_control_center_hide(void)
 {
     host_control_center_visible = false;

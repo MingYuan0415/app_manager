@@ -2,6 +2,7 @@
 #include "mt_log.h"
 
 #include "app_manager.h"
+#include "app_manager_control_center.h"
 #include "app_manager_lifecycle.h"
 #include "app_manager_lifecycle_internal.h"
 #include "app_manager_navigation.h"
@@ -66,10 +67,12 @@ typedef struct task_switcher
     switcher_state_t state;
     lv_obj_t *root;
     lv_obj_t *back;
+    lv_obj_t *back_icon;
     lv_obj_t *back_label;
     lv_obj_t *title;
     lv_obj_t *count;
     lv_obj_t *clear;
+    lv_obj_t *clear_icon;
     lv_obj_t *clear_label;
     lv_obj_t *list;
     lv_obj_t *launcher;
@@ -228,35 +231,47 @@ static void _switcher_build_header(void)
     lv_obj_set_style_pad_hor(header, TS_MARGIN, 0);
     lv_obj_set_style_pad_column(header, TS_GAP, 0);
     s_switcher.back = _switcher_button(header, TS_BUTTON_SIZE, NULL);
-    s_switcher.back_label = _switcher_label(s_switcher.back, LV_SIZE_CONTENT, LV_FONT_DEFAULT,
-                                            APP_THEME_COLOR_INK, LV_SYMBOL_LEFT);
+    s_switcher.back_label = _switcher_label(s_switcher.back, LV_SIZE_CONTENT,
+                                            app_manager_get_font(APP_THEME_FONT_SMALL), APP_THEME_COLOR_INK, "取消");
     lv_obj_center(s_switcher.back_label);
     s_switcher.title = _switcher_label(header, LV_SIZE_CONTENT, app_manager_get_font(APP_THEME_FONT_HEAD),
                                        APP_THEME_COLOR_INK, "最近任务");
     s_switcher.count = _switcher_label(header, 0, app_manager_get_font(APP_THEME_FONT_SMALL),
                                        APP_THEME_COLOR_AZURE, "");
     lv_obj_set_flex_grow(s_switcher.count, 1);
-    s_switcher.clear = _switcher_button(header, 68, NULL);
+    s_switcher.clear = _switcher_button(header, TS_BUTTON_SIZE, NULL);
     s_switcher.clear_label = _switcher_label(s_switcher.clear, LV_SIZE_CONTENT,
-        app_manager_get_font(APP_THEME_FONT_SMALL), APP_THEME_COLOR_INK, "清除");
+        app_manager_get_font(APP_THEME_FONT_SMALL), APP_THEME_COLOR_CORAL, "确认清除");
     lv_obj_center(s_switcher.clear_label);
 }
 
 static void _switcher_header(bool confirm)
 {
-    const lv_font_t *caption = app_manager_get_font(APP_THEME_FONT_SMALL);
+    /* The surface is allocated before the image catalog is ready. */
+    if (s_switcher.back_icon == NULL)
+    {
+        s_switcher.back_icon = app_manager_control_icon(s_switcher.back,
+            APP_MANAGER_IMAGE_UI_BACK, 28, LV_SYMBOL_LEFT);
+        lv_obj_center(s_switcher.back_icon);
+    }
+    if (s_switcher.clear_icon == NULL)
+    {
+        s_switcher.clear_icon = app_manager_control_icon(s_switcher.clear,
+            APP_MANAGER_IMAGE_UI_TRASH, 28, LV_SYMBOL_TRASH);
+        lv_obj_center(s_switcher.clear_icon);
+    }
     lv_obj_set_width(s_switcher.back, confirm ? 68 : TS_BUTTON_SIZE);
-    _switcher_text(s_switcher.back_label, confirm ? caption : LV_FONT_DEFAULT, APP_THEME_COLOR_INK,
-                   confirm ? "取消" : LV_SYMBOL_LEFT);
+    lv_obj_set_hidden(s_switcher.back_icon, confirm);
+    lv_obj_set_hidden(s_switcher.back_label, !confirm);
+    lv_obj_set_hidden(s_switcher.clear_icon, confirm);
+    lv_obj_set_hidden(s_switcher.clear_label, !confirm);
     lv_obj_set_hidden(s_switcher.title, confirm);
     lv_obj_set_style_text_align(s_switcher.count, confirm ? LV_TEXT_ALIGN_CENTER : LV_TEXT_ALIGN_LEFT, 0);
     lv_label_set_text_fmt(s_switcher.count, confirm ? "%u 个任务" : "%u", (unsigned)s_switcher.task_count);
     lv_obj_set_hidden(s_switcher.count, s_switcher.task_count == 0U);
     lv_obj_set_hidden(s_switcher.clear, s_switcher.task_count == 0U);
-    lv_obj_set_width(s_switcher.clear, confirm ? 104 : 68);
+    lv_obj_set_width(s_switcher.clear, confirm ? 104 : TS_BUTTON_SIZE);
     _switcher_fill(s_switcher.clear, confirm ? APP_THEME_COLOR_CORAL_TINT : APP_THEME_COLOR_PLUME);
-    _switcher_text(s_switcher.clear_label, caption, confirm ? APP_THEME_COLOR_CORAL : APP_THEME_COLOR_INK,
-                   confirm ? "确认清除" : "清除");
 }
 
 static void _switcher_cancel_confirm(lv_timer_t *timer)
@@ -337,8 +352,7 @@ static void _switcher_add_row(size_t index, bool compact)
     lv_obj_t *close = _switcher_button(button, TS_BUTTON_SIZE, row);
     _switcher_fill(close, APP_THEME_COLOR_PLUME_HI);
     lv_obj_set_style_bg_color(close, lv_color_hex(APP_THEME_COLOR_TRACK), LV_STATE_PRESSED);
-    lv_obj_center(_switcher_label(close, LV_SIZE_CONTENT, LV_FONT_DEFAULT,
-                                  APP_THEME_COLOR_INK_SOFT, LV_SYMBOL_CLOSE));
+    lv_obj_center(app_manager_control_icon(close, APP_MANAGER_IMAGE_UI_CLOSE, 28, LV_SYMBOL_CLOSE));
 }
 
 static void _switcher_empty(void)

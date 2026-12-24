@@ -115,7 +115,12 @@ typedef struct control_command
             int64_t event_us;              /**< Producer admission time. */
         } input;
         uint32_t touch_generation; /**< Touch-admission generation. */
-        uint8_t brightness;        /**< Requested display brightness. */
+        struct control_brightness_data
+        {
+            uint32_t revision; /**< External write revision at the start of a drag. */
+            uint8_t raw;       /**< Requested panel level. */
+            bool editor;       /**< Reject this request after an external write. */
+        } brightness;
         int32_t timeout_ms;        /**< Requested timeout in milliseconds. */
 
     } data;
@@ -127,6 +132,7 @@ extern QueueHandle_t s_queue;
 extern SemaphoreHandle_t s_call_lock;
 extern SemaphoreHandle_t s_call_done;
 extern SemaphoreHandle_t s_state_lock;
+extern SemaphoreHandle_t s_volume_lock;
 extern SemaphoreHandle_t s_task_ready;
 extern SemaphoreHandle_t s_task_stopped;
 extern TaskHandle_t s_task;

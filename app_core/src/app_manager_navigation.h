@@ -88,6 +88,8 @@ typedef enum
     APP_MANAGER_NAV_SYSTEM_TASK_SWITCHER_CLEAR_ALL, /**< Clear all tasks to Home. */
     APP_MANAGER_NAV_SYSTEM_CONTROL_CENTER_SHOW, /**< Open or close the control center. */
     APP_MANAGER_NAV_SYSTEM_BACK, /**< Dismiss the top surface or go back with gesture rules. */
+    APP_MANAGER_NAV_SYSTEM_VOLUME, /**< Present the relative volume editor. */
+    APP_MANAGER_NAV_SYSTEM_BRIGHTNESS, /**< Present the relative brightness editor. */
     APP_MANAGER_NAV_SYSTEM_END, /**< Internal range sentinel. */
 } app_manager_nav_system_op_t;
 
