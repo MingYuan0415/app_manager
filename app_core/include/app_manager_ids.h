@@ -46,6 +46,8 @@
 #define APP_MANAGER_ID_MUSIC "music"
 /** @brief Stable identifier of the notes and to-do application. */
 #define APP_MANAGER_ID_NOTES "notes"
+/** @brief Stable identifier of the camera application. */
+#define APP_MANAGER_ID_CAMERA "camera"
 
 /* Shared system UI image semantic IDs. The App resource header aliases these
  * values so a product-wide glyph renumbering has one owner. */

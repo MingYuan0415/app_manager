@@ -1290,8 +1290,11 @@ history; a failed transition keeps the wizard active. A normal launch from
 Settings does not claim exclusivity.
 
 `app_manager_pm_hold_display(duration_ms)` postpones automatic dim and off
-without changing the configured timeout. The foreground page releases the
-hold with zero on pause. Explicit screen-off still works.
+without changing the configured timeout. A positive value holds for that many
+milliseconds, zero releases the hold, and `APP_MANAGER_PM_HOLD_UNTIL_RELEASE`
+holds until an explicit zero release (shutdown also clears the hold). The
+foreground page releases the hold with zero on pause. Explicit screen-off still
+works.
 
 ## 14. Tests and Verification
 

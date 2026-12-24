@@ -1002,7 +1002,8 @@ app_manager_startup_commit（open touch, key, and PM admission）
 从设置正常打开向导时不独占。
 
 `app_manager_pm_hold_display(duration_ms)` 推迟自动调暗和熄屏，不改动用户配置的超时时间。
-前台页面在暂停时传零释放保亮，主动熄屏仍然有效。
+正数表示保亮时长（毫秒），零表示释放保亮，`APP_MANAGER_PM_HOLD_UNTIL_RELEASE` 表示一直保持到
+显式传零释放（关机流程也会清除保亮）。前台页面在暂停时传零释放保亮，主动熄屏仍然有效。
 
 ## 14. 测试与验证
 

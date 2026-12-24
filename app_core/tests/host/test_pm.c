@@ -1052,8 +1052,30 @@ int main(void)
     usleep(150000);
     assert(app_manager_pm_get_state() == APP_MANAGER_PM_ACTIVE);
     assert(app_manager_pm_get_timeout_ms() == 30000);
+
+    _set_time_ms(1000);
+    app_manager_pm_hold_display(APP_MANAGER_PM_HOLD_UNTIL_RELEASE);
+    _set_time_ms(1000 + (int64_t)UINT32_MAX + 1 + 60000);
+    usleep(150000);
+    assert(app_manager_pm_get_state() == APP_MANAGER_PM_ACTIVE);
+    assert(app_manager_pm_get_timeout_ms() == 30000);
+    app_manager_pm_hold_display(0U);
+
+    const int64_t wrap_base_ms = (int64_t)UINT32_MAX - 15000;
+    _set_time_ms(wrap_base_ms);
+    /* now + duration lands on reserved UINT32_MAX and carries to deadline 1. */
+    app_manager_pm_hold_display(15000U);
+    _set_time_ms(wrap_base_ms + 10000);
+    usleep(150000);
+    assert(app_manager_pm_get_state() == APP_MANAGER_PM_ACTIVE);
+    _set_time_ms(wrap_base_ms + 26000);
+    wait_for_state(APP_MANAGER_PM_DIM);
+    assert(app_manager_pm_get_timeout_ms() == 30000);
+
     _set_time_ms(0);
     app_manager_pm_hold_display(0U);
+    assert(app_manager_pm_notify_user_activity() == ESP_OK);
+    wait_for_state(APP_MANAGER_PM_ACTIVE);
 
     _reset_transition_trace();
     assert(app_manager_pm_request_screen_off() == ESP_OK);

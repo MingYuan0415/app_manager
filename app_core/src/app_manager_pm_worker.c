@@ -61,7 +61,18 @@ static void _control_brightness_done(void)
 void app_manager_pm_hold_display(uint32_t duration_ms)
 {
     const uint32_t now = (uint32_t)(esp_timer_get_time() / 1000);
-    atomic_store(&s_display_hold_deadline, duration_ms == 0U ? 0U : now + duration_ms);
+    uint32_t deadline = duration_ms;
+    if (duration_ms != 0U && duration_ms != APP_MANAGER_PM_HOLD_UNTIL_RELEASE)
+    {
+        deadline = now + duration_ms;
+        /* Avoid reserved values so a millisecond clock wrap cannot turn a
+         * finite hold into release or a permanent hold. */
+        if (deadline == 0U || deadline == APP_MANAGER_PM_HOLD_UNTIL_RELEASE)
+        {
+            deadline = 1U;
+        }
+    }
+    atomic_store(&s_display_hold_deadline, deadline);
 }
 
 static void _control_discard_shutdown_pending(void)
@@ -539,7 +550,8 @@ static void _control_poll_pm(void)
     unsigned deadline = atomic_load(&s_display_hold_deadline);
     if (deadline != 0U)
     {
-        if ((int32_t)(deadline - (uint32_t)(now / 1000)) > 0)
+        if (deadline == APP_MANAGER_PM_HOLD_UNTIL_RELEASE ||
+                (int32_t)(deadline - (uint32_t)(now / 1000)) > 0)
         {
             s_last_activity_us = now;
             return;

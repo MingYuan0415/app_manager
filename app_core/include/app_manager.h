@@ -438,9 +438,13 @@ bool      app_manager_pm_is_standby_supported(void);
  */
 esp_err_t app_manager_pm_notify_user_activity(void);
 
+/** @brief Special duration for app_manager_pm_hold_display() that holds until explicitly released. */
+#define APP_MANAGER_PM_HOLD_UNTIL_RELEASE UINT32_MAX
+
 /**
  * @brief Postpone automatic dim/off for the foreground page without changing user settings.
- * @param duration_ms Hold duration in milliseconds, or zero to release on PAUSE.
+ * @param duration_ms Positive hold duration in milliseconds, zero to release the hold,
+ *        or APP_MANAGER_PM_HOLD_UNTIL_RELEASE to hold until an explicit zero release.
  */
 void app_manager_pm_hold_display(uint32_t duration_ms);
 /**
