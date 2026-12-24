@@ -29,6 +29,7 @@ typedef struct control_detail
     lv_obj_t *root;
     lv_obj_t *value;
     lv_obj_t *hint;
+    lv_obj_t *mute_notice;
     lv_obj_t *pad;
     lv_obj_t *bar;
     lv_obj_t *mode;
@@ -511,6 +512,17 @@ static void _detail_poll(lv_timer_t *timer)
     else
     {
         (void)_detail_sync();
+        if (s_detail.mute_notice != NULL)
+        {
+            bool muted = false;
+            const bool show = s_detail.available && s_detail.ops->get_mute(&muted) == ESP_OK && muted;
+            if (show != s_detail.muted)
+            {
+                s_detail.muted = show;
+                lv_obj_set_hidden(s_detail.mute_notice, !show);
+                lv_obj_align(s_detail.value, LV_ALIGN_TOP_MID, 0, LV_PCT(show ? 12 : 15));
+            }
+        }
     }
 }
 
@@ -554,11 +566,18 @@ static void _detail_build_level(int32_t width, int32_t height)
     const uint32_t accent = s_detail.task == APP_CONTROL_DETAIL_VOLUME ?
                             APP_THEME_COLOR_AZURE : APP_THEME_COLOR_AMBER;
     s_detail.value = _detail_label(s_detail.root, "--", APP_THEME_FONT_DISPLAY, APP_THEME_COLOR_INK);
-    lv_obj_align(s_detail.value, LV_ALIGN_TOP_MID, 0, height * 15 / 100);
+    lv_obj_align(s_detail.value, LV_ALIGN_TOP_MID, 0, LV_PCT(15));
     lv_obj_t *pad = _detail_button(s_detail.root, pad_width, height * 43 / 100);
     s_detail.pad = pad;
     lv_obj_set_style_radius(pad, 28, 0);
     lv_obj_set_pos(pad, inset, height * 43 / 100);
+    if (s_detail.task == APP_CONTROL_DETAIL_VOLUME && s_detail.ops->get_mute != NULL)
+    {
+        s_detail.mute_notice = _detail_label(s_detail.root, "已静音 · 解除后生效",
+                                             APP_THEME_FONT_SMALL, APP_THEME_COLOR_AMBER);
+        lv_obj_align(s_detail.mute_notice, LV_ALIGN_TOP_MID, 0, height * 43 / 100 - 28);
+        lv_obj_set_hidden(s_detail.mute_notice, true);
+    }
     lv_obj_set_press_lock(pad, true);
     lv_obj_set_scroll_chain(pad, false);
     lv_obj_set_gesture_bubble(pad, false);

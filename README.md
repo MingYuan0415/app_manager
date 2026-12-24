@@ -573,6 +573,8 @@ Mute, screen off and supported standby each open a separate confirmation.
 `app_manager_level_editor_open_async()` submits a request for one level.
 The editor covers the source, either an App or the mounted control center.
 Back cancels any unfinished adjustment and returns to the same source.
+When the speaker is muted, the volume editor shows “已静音 · 解除后生效”.
+Adjusting the saved level keeps the speaker muted.
 The following rules apply to both levels.
 
 - Pressing establishes an origin without changing the level. Horizontal
