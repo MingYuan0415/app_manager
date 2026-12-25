@@ -49,6 +49,7 @@ typedef enum
     APP_MANAGER_HOME_ACTION_NONE = 0,     /**< Empty FIFO slot. */
     APP_MANAGER_HOME_ACTION_ROOT,         /**< OPEN_PAGE home/root. */
     APP_MANAGER_HOME_ACTION_MENU,         /**< OPEN_APP applications menu. */
+    APP_MANAGER_HOME_ACTION_POWER_MENU, /**< Show the power menu. */
     APP_MANAGER_HOME_ACTION_TASK_SWITCHER, /**< SHOW system task switcher. */
     APP_MANAGER_HOME_ACTION_CONTROL_CENTER, /**< SHOW control center. */
     APP_MANAGER_HOME_ACTION_BACK,         /**< Navigate back one page. */
@@ -87,6 +88,7 @@ typedef enum
     CONTROL_SET_OFF_TIMEOUT,       /**< Persist inactivity timeout. */
     CONTROL_SET_STANDBY_TIMEOUT,   /**< Persist standby delay. */
     CONTROL_SAVE_KEYMAP,           /**< Persist the current key bindings. */
+    CONTROL_POWER_PREPARE,         /**< Acknowledge preceding settings writes. */
     CONTROL_STANDBY_NOW,           /**< Screen off then enter standby at once. */
     CONTROL_STOP,                  /**< Stop the worker after restoration. */
 } control_command_type_t;
@@ -114,6 +116,7 @@ typedef struct control_command
             uint32_t generation;           /**< HOME sequence or zero. */
             int64_t event_us;              /**< Producer admission time. */
         } input;
+        uint32_t power_sequence; /**< Power preparation request identifier. */
         uint32_t touch_generation; /**< Touch-admission generation. */
         struct control_brightness_data
         {

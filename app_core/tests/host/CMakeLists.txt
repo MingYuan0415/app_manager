@@ -64,6 +64,7 @@ add_host_test(mailbox test_mailbox)
 add_executable(test_navigation
     test_navigation.c
     task_switcher_stub.c
+    power_menu_stub.c
     control_center_stub.c
     "${APP_CORE_DIR}/src/app_manager_navigation.c"
 )
@@ -98,6 +99,7 @@ function(add_lifecycle_test name target lifecycle_log)
     add_executable(${target}
         test_lifecycle.c
         task_switcher_stub.c
+        power_menu_stub.c
         control_center_stub.c
         "${APP_CORE_DIR}/src/app_manager_mailbox.c"
         "${APP_CORE_DIR}/src/app_manager_builtin.c"
@@ -118,6 +120,7 @@ add_lifecycle_test(lifecycle_debug_log test_lifecycle_debug_log 1)
 
 add_executable(test_control
     test_pm.c
+    power_menu_stub.c
     host_control_port.c
     "${APP_CORE_DIR}/src/app_manager_pm.c"
     "${APP_CORE_DIR}/src/app_manager_keymap.c"
@@ -140,6 +143,7 @@ function(add_adapter_test name target buffer_height diagnostics os_none)
     add_executable(${target}
         test_adapter.c
         task_switcher_stub.c
+        power_menu_stub.c
         control_center_stub.c
         charging_stub.c
         "${APP_CORE_DIR}/src/app_manager_lvgl_adapter.c"

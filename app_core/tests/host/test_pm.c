@@ -426,6 +426,8 @@ esp_err_t app_manager_navigate_async(
     return ESP_OK;
 }
 
+static atomic_int s_power_menu_count;
+
 esp_err_t app_manager_navigation_submit_system_op(
     app_manager_nav_system_op_t op, app_manager_nav_completion_cb_t completion,
     void *context)
@@ -440,7 +442,11 @@ esp_err_t app_manager_navigation_submit_system_op(
         }
         return ESP_ERR_NO_MEM;
     }
-    if (op == APP_MANAGER_NAV_SYSTEM_CONTROL_CENTER_SHOW)
+    if (op == APP_MANAGER_NAV_SYSTEM_POWER_MENU_SHOW)
+    {
+        atomic_fetch_add(&s_power_menu_count, 1);
+    }
+    else if (op == APP_MANAGER_NAV_SYSTEM_CONTROL_CENTER_SHOW)
     {
         atomic_fetch_add(&s_control_center_nav_count, 1);
     }
@@ -2363,7 +2369,20 @@ int main(void)
     assert(app_manager_key_binding_get(APP_MANAGER_KEY_POWER,
                                        APP_MANAGER_KEY_GESTURE_LONG,
                                        &bound) == ESP_OK);
-    assert(bound == APP_MANAGER_KEY_ACTION_NONE);
+    assert(bound == APP_MANAGER_KEY_ACTION_POWER_MENU);
+    for (int sequence = 1; sequence <= 2; ++sequence)
+    {
+        if (sequence == 2)
+        {
+            _power_click_active();
+            wait_for_state(APP_MANAGER_PM_SCREEN_OFF);
+        }
+        s_input_callback(APP_MANAGER_KEY_POWER, APP_MANAGER_KEY_EVENT_DOWN, s_input_user_data);
+        s_input_callback(APP_MANAGER_KEY_POWER, APP_MANAGER_KEY_EVENT_LONG_PRESS, s_input_user_data);
+        s_input_callback(APP_MANAGER_KEY_POWER, APP_MANAGER_KEY_EVENT_UP, s_input_user_data);
+        _wait_for_count(&s_power_menu_count, sequence);
+        wait_for_state(APP_MANAGER_PM_ACTIVE);
+    }
     assert(app_manager_control_deinit() == ESP_OK);
 
     assert(app_manager_control_init(&key_config) == ESP_OK);
@@ -2617,6 +2636,55 @@ int main(void)
                                        &bound) == ESP_OK);
     assert(bound == APP_MANAGER_KEY_ACTION_VOLUME_UP);
     assert(app_manager_control_deinit() == ESP_OK);
+
+    /* v1 migration maps only POWER long NONE to POWER_MENU and saves v2. */
+    const size_t power_long_offset = 1U + (size_t)APP_MANAGER_KEY_POWER *
+                                     APP_MANAGER_KEY_GESTURE_COUNT + APP_MANAGER_KEY_GESTURE_LONG;
+    memset(s_nv_keymap, 0, sizeof(s_nv_keymap));
+    s_nv_keymap_valid = true;
+    s_nv_keymap_size = APP_MANAGER_KEYMAP_BLOB_SIZE;
+    s_nv_keymap[0] = 1U;
+    s_nv_keymap[1] = APP_MANAGER_KEY_ACTION_BRIGHTNESS_DOWN;
+    s_nv_keymap[power_long_offset] = APP_MANAGER_KEY_ACTION_NONE;
+    app_manager_keymap_load();
+    assert(app_manager_keymap_get(APP_MANAGER_KEY_POWER,
+                                  APP_MANAGER_KEY_GESTURE_LONG) ==
+           APP_MANAGER_KEY_ACTION_POWER_MENU);
+    assert(app_manager_keymap_get(APP_MANAGER_KEY_HOME,
+                                  APP_MANAGER_KEY_GESTURE_SINGLE) ==
+           APP_MANAGER_KEY_ACTION_BRIGHTNESS_DOWN);
+    assert(s_nv_keymap_size == APP_MANAGER_KEYMAP_BLOB_SIZE);
+    assert(s_nv_keymap[0] == APP_MANAGER_KEYMAP_BLOB_VERSION);
+    assert(s_nv_keymap[power_long_offset] ==
+           APP_MANAGER_KEY_ACTION_POWER_MENU);
+
+    s_nv_keymap[0] = 1U;
+    s_nv_keymap[power_long_offset] = APP_MANAGER_KEY_ACTION_BACK;
+    app_manager_keymap_load();
+    assert(app_manager_keymap_get(APP_MANAGER_KEY_POWER,
+                                  APP_MANAGER_KEY_GESTURE_LONG) ==
+           APP_MANAGER_KEY_ACTION_BACK);
+
+    /* Corrupt v1 action bytes fall back to defaults without saving. */
+    s_nv_keymap[0] = 1U;
+    s_nv_keymap[2] = (uint8_t)APP_MANAGER_KEY_ACTION_COUNT;
+    app_manager_keymap_load();
+    assert(app_manager_keymap_get(APP_MANAGER_KEY_HOME,
+                                  APP_MANAGER_KEY_GESTURE_SINGLE) ==
+           APP_MANAGER_KEY_ACTION_HOME_DEFAULT);
+    assert(app_manager_keymap_get(APP_MANAGER_KEY_POWER,
+                                  APP_MANAGER_KEY_GESTURE_LONG) ==
+           APP_MANAGER_KEY_ACTION_POWER_MENU);
+    assert(s_nv_keymap[0] == 1U);
+
+    /* Explicit v2 NONE is preserved rather than re-migrated. */
+    memset(s_nv_keymap, 0, sizeof(s_nv_keymap));
+    s_nv_keymap[0] = APP_MANAGER_KEYMAP_BLOB_VERSION;
+    app_manager_keymap_load();
+    assert(app_manager_keymap_get(APP_MANAGER_KEY_POWER,
+                                  APP_MANAGER_KEY_GESTURE_LONG) ==
+           APP_MANAGER_KEY_ACTION_NONE);
+    app_manager_keymap_reset_defaults_local();
 
     puts("app-control production-core tests passed");
     return 0;

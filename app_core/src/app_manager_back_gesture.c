@@ -13,6 +13,7 @@
     #define APP_MANAGER_EXT_BSS
 #endif
 
+#include "app_manager_power_menu.h"
 #include "app_manager.h"
 #include "app_theme_colors.h"
 #include "app_manager_back_gesture.h"
@@ -660,7 +661,8 @@ static void _back_gesture_release(void)
 
 static bool _back_gesture_begin(const lv_point_t *point)
 {
-    if (point == NULL || s_gesture.phase != APP_MANAGER_GESTURE_IDLE ||
+    if (app_manager_power_menu_is_visible() || point == NULL ||
+            s_gesture.phase != APP_MANAGER_GESTURE_IDLE ||
             point->x < 0 || point->x >= s_gesture.width ||
             point->y < 0 || point->y >= s_gesture.height)
     {

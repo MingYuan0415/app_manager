@@ -10,6 +10,7 @@
     #define LOG_W(fmt, ...) fprintf(stderr, "[W][%s] " fmt "\n", DBG_TAG, ##__VA_ARGS__)
 #endif
 
+#include "app_manager_power_menu.h"
 #include "app_manager.h"
 #include "app_manager_back_gesture.h"
 #include "app_manager_control_center.h"
@@ -1299,7 +1300,7 @@ static bool _cc_band_accepting_input(void)
     /* The band stays clickable behind an opaque system surface so a stale
      * hidden/clickable flag cannot outlive that surface. Input ownership is
      * decided here, when the press actually arrives. */
-    return _cc_band_ready() &&
+    return _cc_band_ready() && !app_manager_power_menu_is_visible() &&
            !app_manager_task_switcher_is_visible();
 }
 

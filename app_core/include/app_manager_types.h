@@ -380,6 +380,7 @@ typedef enum
     APP_MANAGER_KEY_ACTION_VOLUME_UP,          /**< Increase volume by 10%. */
     APP_MANAGER_KEY_ACTION_VOLUME_DOWN,        /**< Decrease volume by 10%. */
     APP_MANAGER_KEY_ACTION_MUTE_TOGGLE,        /**< Toggle speaker mute. */
+    APP_MANAGER_KEY_ACTION_POWER_MENU,         /**< Show the system power menu. */
     APP_MANAGER_KEY_ACTION_COUNT,              /**< Number of actions; not a value. */
 } app_manager_key_action_t;
 
@@ -516,6 +517,33 @@ typedef struct app_manager_key_action_ops
     /** Change speaker mute without changing the level. */
     esp_err_t (*set_mute)(bool muted);
 } app_manager_key_action_ops_t;
+
+/** @brief Terminal action selected in the system power menu. */
+typedef enum app_manager_power_action
+{
+    APP_MANAGER_POWER_OFF,
+    APP_MANAGER_POWER_RESTART,
+} app_manager_power_action_t;
+
+/** @brief Progress of the single power operation, sampled on the UI worker. */
+typedef enum app_manager_power_status
+{
+    APP_MANAGER_POWER_SAVING,
+    APP_MANAGER_POWER_EXECUTING,
+    APP_MANAGER_POWER_SAVE_FAILED,
+    APP_MANAGER_POWER_BUSY,
+    APP_MANAGER_POWER_FAILED,
+    APP_MANAGER_POWER_SIMULATED,
+} app_manager_power_status_t;
+
+/** @brief Nonblocking runtime hooks for the system power menu. */
+typedef struct app_manager_power_ops
+{
+    bool (*can_power_off)(void); /**< Whether software shutdown is available. */
+    bool (*is_recording)(void); /**< Include paused recordings. */
+    esp_err_t (*request)(app_manager_power_action_t action, uint32_t timeout_ms); /**< Admit one operation with its remaining preparation budget. */
+    app_manager_power_status_t (*status)(void); /**< Poll until failure or simulated success. */
+} app_manager_power_ops_t;
 
 /* ── UI dispatcher function type (returns ESP_ERR_NO_MEM when the mailbox is full) ── */
 

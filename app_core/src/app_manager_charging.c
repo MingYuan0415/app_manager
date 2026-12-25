@@ -1,6 +1,7 @@
 #define DBG_TAG "app_charging"
 #include "mt_log.h"
 
+#include "app_manager_power_menu.h"
 #include "app_manager.h"
 #include "app_manager_charging.h"
 #include "app_manager_mailbox.h"
@@ -295,6 +296,10 @@ static void _charging_show(void *user_data)
                                   memory_order_acquire) ||
             atomic_load_explicit(&s_charging.resume_pending,
                                  memory_order_acquire))
+    {
+        return;
+    }
+    if (app_manager_power_menu_is_visible())
     {
         return;
     }

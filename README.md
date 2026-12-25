@@ -705,7 +705,8 @@ event, posts the dismiss and still notifies PM user activity, so a dimmed panel
 wakes even though the key never reaches the normal PM input path. The following
 UP and CLICK are also consumed, so POWER cannot turn the screen off and HOME
 cannot navigate after dismissing the surface; a long press consumes its trailing
-UP without producing a click.
+UP without producing a click. The POWER long edge is forwarded when bound to
+`POWER_MENU`.
 
 The power bridge calls `app_manager_charging_update(info)` from the publisher
 task. The first valid charging snapshot after initialization is treated as a
@@ -886,9 +887,9 @@ Each logical key (`APP_MANAGER_KEY_HOME`, `APP_MANAGER_KEY_POWER`) has a
 single-click, double-click and long-press binding selected from
 `app_manager_key_action_t`: `NONE`, `HOME_DEFAULT`, `BACK`, `CONTROL_CENTER`,
 `TASK_SWITCHER`, `SCREEN_TOGGLE`, `BRIGHTNESS_UP`, `BRIGHTNESS_DOWN`,
-`VOLUME_UP`, `VOLUME_DOWN` and `MUTE_TOGGLE`. Defaults preserve the historical
-behavior: HOME single `HOME_DEFAULT`, double `TASK_SWITCHER`, long `NONE`;
-POWER single `SCREEN_TOGGLE`, double and long `NONE`. `HOME_DEFAULT` is the
+`VOLUME_UP`, `VOLUME_DOWN`, `MUTE_TOGGLE` and `POWER_MENU`. Defaults are
+HOME single `HOME_DEFAULT`, double `TASK_SWITCHER`, long `NONE`;
+POWER single `SCREEN_TOGGLE`, double `NONE`, long `POWER_MENU`. `HOME_DEFAULT` is the
 contextual HOME single action: when the task switcher is visible it submits
 `APP_MANAGER_NAV_SYSTEM_TASK_SWITCHER_SHOW` to toggle it closed (the switcher
 sits above an overlaid control center); when the control center is visible it
@@ -903,6 +904,14 @@ nothing while a page modal sheet is active, never leaves Home's root page into
 App history, and otherwise submits `APP_MANAGER_NAV_OP_BACK` for the current
 App. Key actions are suppressed during an exclusive first-run flow.
 
+The power menu takes over the Sys Layer and holds the display awake. A short
+HOME or POWER click dismisses it before execution. Selecting “关机” or “重启”
+opens a confirmation. Confirmation pauses the foreground page with normal
+save checks, drains queued app-control settings and calls the runtime through
+`power_ops`. A failed request restores the page and offers retry.
+
+Keymap migration from v1 to v2 replaces only a `NONE` binding on POWER long
+press with `POWER_MENU`. Explicit v2 `NONE` bindings survive subsequent boots.
 Bindings live in one versioned NVS blob under `keymap`, cleared by
 `app_manager_factory_reset_persisted_state()`; an invalid version, size or
 action byte restores defaults, and a known action whose optional audio
@@ -927,8 +936,9 @@ window expiry executes the single-click action; without a double-click action
 the single-click action runs immediately. A long press cancels the pending
 window before executing its own action. When a long-press action puts the
 panel to sleep, the trailing release is consumed without waking the panel.
-Wake sequences that start from display sleep or a standby wake only restore
-display and never execute the bound gesture; standby preparation and deinit
+When POWER wakes a sleeping display, holding it through the long-press
+threshold can open `POWER_MENU`. Other wake gestures only restore the display.
+Standby preparation and deinit
 cancel pending windows. All navigation actions are submitted asynchronously
 through the unified navigation gateway after the worker state machine resolves
 one action, so the navigation FIFO never contains a preceding command that
@@ -1071,7 +1081,7 @@ The standby guard re-checks the local epoch, the canonical display sleep state
 and the wake intent at the system commit point; the commit callback only makes
 non-blocking atomic records, and the final state is still published after
 app-control has reconciled it. When the display is already asleep, a wake
-sequence started by a physical key only restores the display and its trailing
+sequence started by a physical key restores the display and its trailing
 `UP/CLICK` is not replayed as navigation or screen-off; the next
 independent key sequence started on an active display resumes normal semantics.
 
@@ -1249,6 +1259,7 @@ The fields of `app_manager_config_t` directly relevant to 0.7.1 navigation:
 | `page_forward_transition` | Default Page forward animation |
 | `page_back_transition` | Default Page back animation |
 | `control_center_ops` | Optional; control center service bridge, a NULL callback hides the tile or row it would serve |
+| `power_ops` | Optional runtime hooks for shutdown availability, recording status, action admission and progress |
 | `key_action_ops` | Optional; audio callbacks for configurable key volume/mute actions; missing callbacks make those actions unsupported |
 | `standby_supported` | True only when the product supports CPU standby; false exposes screen-off only |
 | `font_sizes` / `font_count` | When non-NULL, they must be `APP_THEME_FONT_MAX` (7) entries in role order; the same applies to `font_count` |

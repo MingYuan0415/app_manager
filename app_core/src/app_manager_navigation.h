@@ -84,6 +84,7 @@ esp_err_t app_manager_navigation_submit_gesture_back(
 typedef enum
 {
     APP_MANAGER_NAV_SYSTEM_NONE = 0, /**< Empty system slot. */
+    APP_MANAGER_NAV_SYSTEM_POWER_MENU_SHOW, /**< Open the power menu. */
     APP_MANAGER_NAV_SYSTEM_TASK_SWITCHER_SHOW, /**< Open or close the task switcher. */
     APP_MANAGER_NAV_SYSTEM_TASK_SWITCHER_CLEAR_ALL, /**< Clear all tasks to Home. */
     APP_MANAGER_NAV_SYSTEM_CONTROL_CENTER_SHOW, /**< Open or close the control center. */

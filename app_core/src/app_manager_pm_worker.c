@@ -5,6 +5,7 @@
     #include "host_control_port.h"
 #endif
 
+#include "app_manager_power_menu.h"
 #include "app_manager_display.h"
 #include "app_manager_keymap.h"
 #include "app_manager_pm_internal.h"
@@ -16,6 +17,7 @@
 #endif
 #include <string.h>
 
+static atomic_uint s_power_prepared;
 static atomic_uint s_display_hold_deadline;
 /* Protected together with s_brightness by s_state_lock. The lock is never
  * held over panel I/O, a UI call, or a storage write. */
@@ -119,6 +121,11 @@ static esp_err_t _control_execute_input(const control_command_t *command)
 
 static esp_err_t _control_execute_suspend(void)
 {
+    if (app_manager_power_menu_is_visible())
+    {
+        s_standby_now_requested = false;
+        return ESP_ERR_INVALID_STATE;
+    }
     bool state_was_suspended = s_state == APP_MANAGER_PM_SCREEN_OFF ||
                                s_state == APP_MANAGER_PM_STANDBY;
     if (state_was_suspended && s_screen_ops.is_suspended())
@@ -210,6 +217,28 @@ static esp_err_t _control_execute_timeout(
     return result;
 }
 
+uint32_t app_manager_control_prepare_power(void)
+{
+    /* Single producer on the UI worker. A late acknowledgement of a timed-out
+     * request must never permit a newer request to skip outstanding writes. */
+    static uint32_t sequence;
+    if (++sequence == 0U)
+    {
+        ++sequence;
+    }
+    const control_command_t command =
+    {
+        .type = CONTROL_POWER_PREPARE,
+        .data.power_sequence = sequence,
+    };
+    return app_manager_control_post(command) == ESP_OK ? sequence : 0U;
+}
+
+bool app_manager_control_power_ready(uint32_t sequence)
+{
+    return sequence != 0U && atomic_load(&s_power_prepared) == sequence;
+}
+
 static esp_err_t _control_execute(const control_command_t *command)
 {
     esp_err_t result = ESP_ERR_INVALID_ARG;
@@ -262,6 +291,10 @@ static esp_err_t _control_execute(const control_command_t *command)
         break;
     case CONTROL_SAVE_KEYMAP:
         result = app_manager_keymap_save();
+        break;
+    case CONTROL_POWER_PREPARE:
+        atomic_store(&s_power_prepared, command->data.power_sequence);
+        result = ESP_OK;
         break;
     case CONTROL_STANDBY_NOW:
         s_standby_now_requested = true;
@@ -319,11 +352,18 @@ static bool _control_process_pending_power(void)
                                   memory_order_release);
             return false;
         }
+        if ((events & POWER_PENDING_EVENT(APP_MANAGER_KEY_EVENT_LONG_PRESS)) != 0U &&
+                app_manager_keymap_get(APP_MANAGER_KEY_POWER, APP_MANAGER_KEY_GESTURE_LONG) ==
+                APP_MANAGER_KEY_ACTION_POWER_MENU)
+        {
+            (void)app_manager_control_handle_input(APP_MANAGER_KEY_POWER,
+                                                   APP_MANAGER_KEY_EVENT_LONG_PRESS,
+                                                   0U, esp_timer_get_time());
+        }
         return true;
     }
 
-    /* While ACTIVE only CLICK has an action; DOWN/UP/LONG are edge context
-     * that is intentionally coalesced away when the queue is saturated. */
+    /* DOWN and UP are coalesced while active. */
     if ((events & POWER_PENDING_EVENT(APP_MANAGER_KEY_EVENT_CLICK)) != 0U)
     {
         (void)app_manager_control_handle_input(APP_MANAGER_KEY_POWER,
@@ -545,6 +585,11 @@ static void _control_poll_pm(void)
     if (s_state == APP_MANAGER_PM_STANDBY_PREPARING ||
             s_state == APP_MANAGER_PM_STANDBY || s_off_timeout_ms < 0)
     {
+        return;
+    }
+    if (app_manager_power_menu_is_visible())
+    {
+        s_last_activity_us = now;
         return;
     }
     unsigned deadline = atomic_load(&s_display_hold_deadline);

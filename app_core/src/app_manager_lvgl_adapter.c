@@ -4,6 +4,7 @@
     #include "camera_probe.h"
 #endif
 
+#include "app_manager_power_menu.h"
 #include "app_manager.h"
 #include "app_manager_back_gesture.h"
 #include "app_manager_charging.h"
@@ -841,6 +842,7 @@ static esp_err_t _app_adapter_switcher_init_on_ui(void *arg)
 static esp_err_t _app_adapter_control_center_init_on_ui(void *arg)
 {
     const app_manager_config_t *config = arg;
+    app_manager_power_menu_init(&config->power_ops, s_touch);
     app_manager_control_center_set_ops(&config->control_center_ops);
     return app_manager_control_center_init(s_display, s_touch);
 }
@@ -856,6 +858,7 @@ static esp_err_t _app_adapter_runtime_deinit_on_ui(void *arg)
     (void)arg;
     esp_err_t result = ESP_OK;
 
+    app_manager_power_menu_deinit();
     if (s_charging_ready)
     {
         result = app_manager_charging_deinit();
@@ -1331,6 +1334,10 @@ static bool _app_adapter_config_equal(const app_manager_config_t *config)
            active->control_center_ops.get_mute &&
            config->control_center_ops.set_mute ==
            active->control_center_ops.set_mute &&
+           config->power_ops.can_power_off == active->power_ops.can_power_off &&
+           config->power_ops.is_recording == active->power_ops.is_recording &&
+           config->power_ops.request == active->power_ops.request &&
+           config->power_ops.status == active->power_ops.status &&
            config->key_action_ops.get_volume ==
            active->key_action_ops.get_volume &&
            config->key_action_ops.set_volume_persisted ==

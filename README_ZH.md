@@ -540,7 +540,7 @@ Page。只有在收到有效充电快照时才在 LVGL Sys Layer 创建一个不
 输入所有权覆盖完整的物理按键序列。表面可见时，首个 DOWN/CLICK/LONG_PRESS 由 App
 Manager 消费、投递关闭，并仍通知 PM 用户活动，因此按键即使不进入正常 PM 输入路径也能
 唤醒 dim 屏幕；后续 UP 与 CLICK 也一并消费，因此关闭后 POWER 不会关屏、HOME 不会
-导航；长按会消费其后的 UP 而不产生 click。
+导航；长按会消费其后的 UP 而不产生 click。绑定 `POWER_MENU` 时转发 POWER 长按事件。
 
 功率桥在 publisher task 调用 `app_manager_charging_update(info)`。初始化后的第一条有效
 充电快照即视为上升沿，即使设备开机时已经在充电。每个充电会话只显示一次；用户关闭后
@@ -690,8 +690,8 @@ typed ops 的 `pause` 和 `stop` 直接返回 `esp_err_t`；未提供的回调�
 每个逻辑按键（`APP_MANAGER_KEY_HOME`、`APP_MANAGER_KEY_POWER`）的单击、双击和长按
 各绑定一个 `app_manager_key_action_t`：`NONE`、`HOME_DEFAULT`、`BACK`、`CONTROL_CENTER`、
 `TASK_SWITCHER`、`SCREEN_TOGGLE`、`BRIGHTNESS_UP`、`BRIGHTNESS_DOWN`、`VOLUME_UP`、
-`VOLUME_DOWN`、`MUTE_TOGGLE`。默认值保持既有行为：HOME 单击 `HOME_DEFAULT`、双击
-`TASK_SWITCHER`、长按 `NONE`；POWER 单击 `SCREEN_TOGGLE`、双击和长按 `NONE`。
+`VOLUME_DOWN`、`MUTE_TOGGLE`、`POWER_MENU`。默认绑定为 HOME 单击 `HOME_DEFAULT`、双击
+`TASK_SWITCHER`、长按 `NONE`；POWER 单击 `SCREEN_TOGGLE`、双击 `NONE`、长按 `POWER_MENU`。
 `HOME_DEFAULT` 是情境相关的 HOME 单击动作：任务切换器可见时提交
 `APP_MANAGER_NAV_SYSTEM_TASK_SWITCHER_SHOW` 切换关闭（任务切换器位于被覆盖的控制中心
 之上）；控制中心可见时提交 `APP_MANAGER_NAV_SYSTEM_CONTROL_CENTER_SHOW` 切换关闭并播放
@@ -702,7 +702,13 @@ typed ops 的 `pause` 和 `stop` 直接返回 `esp_err_t`；未提供的回调�
 其余情况为当前 App 提交 `APP_MANAGER_NAV_OP_BACK`。首次开机的独占流程期间按键动作
 被抑制。
 
-绑定保存在 `keymap` 这一带版本的 NVS blob 中，由
+电源菜单接管 Sys Layer 并保持亮屏。执行前，短按 HOME 或 POWER 可关闭菜单。
+点选「关机」或「重启」后进入二次确认。确认后以常规保存规则暂停前台页面，
+等 app-control 完成已排队的设置写入，再通过 `power_ops` 请求运行时执行。
+请求失败时恢复页面并提供重试入口。
+
+`keymap` 从 v1 迁移到 v2 时，仅将 POWER 长按的 `NONE` 替换为 `POWER_MENU`。
+v2 中用户显式选择的 `NONE` 会保留。绑定保存在 `keymap` 这一带版本的 NVS blob 中，由
 `app_manager_factory_reset_persisted_state()` 擦除；版本、长度或动作字节非法时恢复默认
 值，已知动作但当前构建缺少对应可选音频回调时按 `NONE` 加载。公共接口为
 `app_manager_key_binding_get()`、`app_manager_key_binding_set()`、
@@ -717,7 +723,7 @@ setter 立即更新原子快照并把 blob 写入排到 app-control worker。音
 同一按键的单击与双击仅在该键存在非 `NONE` 双击动作时由 app-control 在 350 ms 窗口内
 消歧：窗口内第二次点击执行双击动作，窗口到期执行单击动作；没有双击动作时单击立即
 执行。长按先取消待定窗口再执行自身动作。长按动作使面板休眠时，其尾随松手被消费且
-不再唤醒面板。显示休眠或 standby 唤醒开始的按键序列只恢复显示，不执行绑定的手势；
+不再唤醒面板。普通熄屏时持续按住 POWER 可在唤醒后触发绑定的 `POWER_MENU`，其他唤醒手势只恢复显示；
 standby 准备和 deinit 取消待定窗口。所有导航动作在 worker 状态机决出唯一动作后经统一
 navigation gateway 异步提交，因此导航 FIFO 中不会出现可被取消的先行命令。worker 按
 HOME 与 POWER 窗口截止时间的较小值缩短轮询等待，延迟单击不超过 350 ms 加一个轮询
@@ -831,7 +837,7 @@ ACTIVE -> DIM -> SCREEN_OFF -> STANDBY_PREPARING -> STANDBY
 POWER、HOME、touch 和 system wake 通过 generation/pending 状态合并。standby guard 在
 系统提交点重新检查本地 epoch、显示规范休眠状态和 wake intent；commit callback 只做
 无阻塞原子记录，最终状态仍由 app-control 核对后发布。
-显示已休眠时，由物理按键开始的唤醒序列只恢复显示，其尾随 `UP/CLICK` 不重放为
+显示已休眠时，由物理按键开始的唤醒序列恢复显示，其尾随 `UP/CLICK` 不重放为
 导航或关屏操作；下一次在活动显示上开始的独立按键序列恢复正常语义。
 
 亮度寄存器和 LVGL color flush 共用 panel IO。所有正常亮度、临时亮度、DIM 和恢复亮度
@@ -969,6 +975,7 @@ STOP 失败重试。应用和跨层宿主测试覆盖真实 Page 的 Screen、ob
 | `page_forward_transition` | Page 前进默认动画 |
 | `page_back_transition` | Page 返回默认动画 |
 | `control_center_ops` | 可选；控制中心服务桥，为 NULL 的回调隐藏其对应的磁贴或行 |
+| `power_ops` | 可选，提供关机能力、录音状态、操作请求及进度查询 |
 | `key_action_ops` | 可选；可配置按键音量/静音动作的音频回调，缺失回调使对应动作不可选 |
 | `standby_supported` | 仅在产品支持 CPU 待机时为 true；false 表示只提供熄屏 |
 | `font_sizes` / `font_count` | 非 NULL 时必须为 `APP_THEME_FONT_MAX`（7）项，按角色顺序；`font_count` 同理 |

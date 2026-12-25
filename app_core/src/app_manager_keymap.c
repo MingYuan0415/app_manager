@@ -1,6 +1,6 @@
 #define DBG_TAG "app_keymap"
+#include "mt_log.h"
 #ifndef HOST_TEST
-    #include "mt_log.h"
     #include "nv_storage.h"
 #else
     #include "host_control_port.h"
@@ -37,7 +37,7 @@ static const app_manager_key_action_t s_defaults[APP_MANAGER_KEY_COUNT]
     {
         APP_MANAGER_KEY_ACTION_SCREEN_TOGGLE,
         APP_MANAGER_KEY_ACTION_NONE,
-        APP_MANAGER_KEY_ACTION_NONE,
+        APP_MANAGER_KEY_ACTION_POWER_MENU,
     },
 };
 
@@ -217,12 +217,16 @@ void app_manager_keymap_load(void)
     size_t size = sizeof(blob);
     if (nv_storage_get_blob(NVS_KEY_KEYMAP, blob, &size) != ESP_OK ||
             size != sizeof(blob) ||
-            blob[0] != (uint8_t)APP_MANAGER_KEYMAP_BLOB_VERSION)
+            (blob[0] != (uint8_t)APP_MANAGER_KEYMAP_BLOB_VERSION &&
+             blob[0] != 1U))
     {
         app_manager_keymap_reset_defaults_local();
         return;
     }
 
+    const bool migrate = blob[0] == 1U;
+    const unsigned limit = migrate ? APP_MANAGER_KEY_ACTION_POWER_MENU :
+                           APP_MANAGER_KEY_ACTION_COUNT;
     app_manager_key_action_t loaded[APP_MANAGER_KEY_COUNT]
     [APP_MANAGER_KEY_GESTURE_COUNT];
     size_t offset = 1U;
@@ -232,13 +236,18 @@ void app_manager_keymap_load(void)
                 gesture < APP_MANAGER_KEY_GESTURE_COUNT; ++gesture)
         {
             const uint8_t value = blob[offset++];
-            if (value >= (uint8_t)APP_MANAGER_KEY_ACTION_COUNT)
+            if (value >= limit)
             {
                 app_manager_keymap_reset_defaults_local();
                 return;
             }
-            const app_manager_key_action_t action =
-                (app_manager_key_action_t)value;
+            app_manager_key_action_t action = (app_manager_key_action_t)value;
+            if (migrate && key == APP_MANAGER_KEY_POWER &&
+                    gesture == APP_MANAGER_KEY_GESTURE_LONG && action == APP_MANAGER_KEY_ACTION_NONE)
+            {
+                action = APP_MANAGER_KEY_ACTION_POWER_MENU;
+                blob[offset - 1U] = (uint8_t)action;
+            }
             loaded[key][gesture] =
                 app_manager_keymap_action_supported(action) ?
                 action : APP_MANAGER_KEY_ACTION_NONE;
@@ -249,6 +258,15 @@ void app_manager_keymap_load(void)
         atomic_store_explicit(&s_bindings[key],
                               _keymap_pack(loaded[key]),
                               memory_order_release);
+    }
+    if (migrate)
+    {
+        blob[0] = APP_MANAGER_KEYMAP_BLOB_VERSION;
+        const esp_err_t err = nv_storage_set_blob(NVS_KEY_KEYMAP, blob, sizeof(blob));
+        if (err != ESP_OK)
+        {
+            LOG_W("keymap migration save failed: %d", (int)err);
+        }
     }
 }
 

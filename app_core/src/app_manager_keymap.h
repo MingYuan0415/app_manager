@@ -8,7 +8,7 @@
 #include <stdint.h>
 
 /** @brief Version stored in the persisted keymap blob. */
-#define APP_MANAGER_KEYMAP_BLOB_VERSION 1U
+#define APP_MANAGER_KEYMAP_BLOB_VERSION 2U
 /** @brief Version byte followed by one action byte per binding. */
 #define APP_MANAGER_KEYMAP_BLOB_SIZE \
     (1U + APP_MANAGER_KEY_COUNT * APP_MANAGER_KEY_GESTURE_COUNT)

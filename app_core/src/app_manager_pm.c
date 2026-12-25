@@ -8,6 +8,7 @@
     #define LOG_I(fmt, ...) ((void)0)
 #endif
 
+#include "app_manager_power_menu.h"
 #include "app_manager_control.h"
 #include "app_manager_control_center.h"
 #include "app_manager_display.h"
@@ -702,8 +703,17 @@ static void _control_home_action_push(uint32_t action)
 
 static void _control_key_action_dispatch(app_manager_key_action_t action)
 {
+    if (app_manager_power_menu_is_visible())
+    {
+        return;
+    }
     switch (action)
     {
+    case APP_MANAGER_KEY_ACTION_POWER_MENU:
+        _control_home_click_cancel();
+        _control_power_click_cancel();
+        _control_home_action_push(APP_MANAGER_HOME_ACTION_POWER_MENU);
+        break;
     case APP_MANAGER_KEY_ACTION_HOME_DEFAULT:
         _control_home_action_push(_control_home_single_action());
         break;
@@ -922,6 +932,11 @@ void app_manager_control_process_pending_home(void)
             app_manager_keymap_get(APP_MANAGER_KEY_POWER,
                                    APP_MANAGER_KEY_GESTURE_SINGLE));
     }
+    if (app_manager_power_menu_is_visible())
+    {
+        s_home_action_count = 0U;
+        return;
+    }
     if (s_home_action_count == 0U)
     {
         return;
@@ -953,7 +968,13 @@ void app_manager_control_process_pending_home(void)
     }
 
     esp_err_t result;
-    if (task_switcher)
+    if (action == APP_MANAGER_HOME_ACTION_POWER_MENU)
+    {
+        result = app_manager_navigation_submit_system_op(
+                     APP_MANAGER_NAV_SYSTEM_POWER_MENU_SHOW,
+                     _control_run_home_complete, NULL);
+    }
+    else if (task_switcher)
     {
         result = app_manager_navigation_submit_system_op(
                      APP_MANAGER_NAV_SYSTEM_TASK_SWITCHER_SHOW,
@@ -1038,6 +1059,12 @@ static esp_err_t _control_handle_power_input(
         if (wake_sequence)
         {
             result = app_manager_control_handle_activity();
+            if (result == ESP_OK && !app_manager_lifecycle_exclusive() &&
+                    app_manager_keymap_get(APP_MANAGER_KEY_POWER, APP_MANAGER_KEY_GESTURE_LONG) ==
+                    APP_MANAGER_KEY_ACTION_POWER_MENU)
+            {
+                _control_key_action_dispatch(APP_MANAGER_KEY_ACTION_POWER_MENU);
+            }
             *handled = true;
         }
     }

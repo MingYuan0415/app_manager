@@ -14,6 +14,8 @@ idf_component_register(
          "src/app_manager_lifecycle.c"
          "src/app_manager_lifecycle_api.c"
          "src/app_manager_task_switcher.c"
+         "src/app_manager_power_menu.c"
+         "src/app_manager_power_view.c"
          "src/app_manager_control_center.c"
          "src/app_manager_control_detail.c"
          "src/app_manager_charging.c"

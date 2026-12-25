@@ -11,6 +11,7 @@
     #define LOG_W(fmt, ...) fprintf(stderr, "[W][%s] " fmt "\n", DBG_TAG, ##__VA_ARGS__)
 #endif
 
+#include "app_manager_power_menu.h"
 #include "app_manager.h"
 #include "app_manager_back_gesture.h"
 #include "app_manager_control_center.h"
@@ -424,6 +425,16 @@ static void _navigation_execute(void *context)
     app_manager_back_gesture_navigation_begin();
     app_manager_navigation_finish_transition();
 
+    if (app_manager_power_menu_is_visible())
+    {
+        _navigation_complete(ESP_ERR_INVALID_STATE, command);
+        return;
+    }
+    if (command->system_op == APP_MANAGER_NAV_SYSTEM_POWER_MENU_SHOW)
+    {
+        _navigation_complete(app_manager_power_menu_show(), command);
+        return;
+    }
     if (command->system_op == APP_MANAGER_NAV_SYSTEM_VOLUME ||
             command->system_op == APP_MANAGER_NAV_SYSTEM_BRIGHTNESS)
     {

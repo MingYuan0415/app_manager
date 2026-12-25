@@ -3,8 +3,10 @@
     #include "host_control_port.h"
 #endif
 
+#include "app_manager_power_menu.h"
 #include "app_manager.h"
 #include "app_manager_charging.h"
+#include "app_manager_keymap.h"
 #include "app_manager_control.h"
 #include "app_manager_display.h"
 #include "app_manager_pm_internal.h"
@@ -146,10 +148,18 @@ esp_err_t app_manager_input_inject(app_manager_key_t key,
     {
         return ESP_ERR_INVALID_ARG;
     }
-    /* The charging surface owns the complete physical key sequence while it
-     * is visible; swallowing only DOWN would let the trailing CLICK reach the
-     * PM policy and turn the screen off or navigate. */
-    if (app_manager_charging_handle_key(key, event))
+    /* Charging tracks the complete sequence even when the long edge is
+     * forwarded to open the power menu. Short presses only dismiss it. */
+    const bool charging = app_manager_charging_handle_key(key, event);
+    if (app_manager_power_menu_handle_key(key, event))
+    {
+        return ESP_OK;
+    }
+    const bool open_menu = charging && key == APP_MANAGER_KEY_POWER &&
+                           event == APP_MANAGER_KEY_EVENT_LONG_PRESS &&
+                           app_manager_keymap_get(key, APP_MANAGER_KEY_GESTURE_LONG) ==
+                           APP_MANAGER_KEY_ACTION_POWER_MENU;
+    if (charging && !open_menu)
     {
         /* The charging surface owns the key sequence, but the user activity
          * still needs to reach PM so a dimmed panel wakes and the inactivity
