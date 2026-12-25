@@ -46,6 +46,9 @@
 #define APP_MANAGER_ID_MUSIC "music"
 /** @brief Stable identifier of the notes and to-do application. */
 #define APP_MANAGER_ID_NOTES "notes"
+/** @brief Stable identifier of the photo album application. */
+#define APP_MANAGER_ID_ALBUM "album"
+
 /** @brief Stable identifier of the camera application. */
 #define APP_MANAGER_ID_CAMERA "camera"
 
