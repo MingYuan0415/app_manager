@@ -1,5 +1,8 @@
 #define DBG_TAG "app_adapter"
 #include "mt_log.h"
+#ifdef MT_CAMERA_PROBE
+    #include "camera_probe.h"
+#endif
 
 #include "app_manager.h"
 #include "app_manager_back_gesture.h"
@@ -132,6 +135,13 @@ static esp_err_t _app_adapter_submit_bitmap(lv_display_t *display,
 #endif
     esp_err_t result = esp_lcd_panel_draw_bitmap(panel, x_start, y_start,
         x_end, y_end, color_map);
+#ifdef MT_CAMERA_PROBE
+    if (result == ESP_OK && display != NULL)
+    {
+        camera_probe_display(x_start, y_start, x_end, y_end, color_map,
+                             lv_display_flush_is_last(display));
+    }
+#endif
 #if CONFIG_APP_MANAGER_DISPLAY_DIAGNOSTICS
     if (display != NULL)
     {
