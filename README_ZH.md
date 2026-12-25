@@ -87,14 +87,18 @@ UI pause/resume，不直接修改 nav model 或页面对象。
 | Typed Blob | 96 字节，其中 payload 88 字节 | `ESP_ERR_INVALID_ARG` |
 | 动画时长 | 1..2000 ms，0 表示使用默认值 | `ESP_ERR_INVALID_ARG` |
 
+启用 `CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY` 后，导航模型、导航命令数组、
+控制中心和任务切换器的状态存放在 PSRAM 中。导航信号量使用内部 RAM。
+
 构建生成的只读图片由 Apps/App Theme manifest 聚合，装配层使用
 `app_manager_image_resource_config_t` 将产品语义 ID 映射
 到 mmap asset index。App descriptor 使用 `uint32_t icon_id` 绑定应用图标，最近任务快照
 复制该 ID，任务切换器直接在任务行内显示 52 px 图像，资源缺失或 ID 为零时
 回退 LVGL symbol。初始化时 App Manager 在 PSRAM 创建小型描述符表，并校验 LVGL 9
-BIN magic、`RGB565A8`、尺寸、偶数 stride、独立 A8 平面长度及重复语义 ID；像素 payload
-始终直接指向 `res` 分区的 mmap Flash 地址。`app_manager_get_image()` 返回的描述符持续到
-`app_manager_deinit()`，因此全部 LVGL Image 对象必须先由正常页面生命周期销毁。
+BIN magic、`RGB565A8`、尺寸、偶数 stride、独立 A8 平面长度及重复语义 ID。描述符表在
+发布前按语义 ID 原地排序，查询时使用二分查找。像素 payload 始终直接指向 `res` 分区的
+mmap Flash 地址。`app_manager_get_image()` 返回的描述符持续到 `app_manager_deinit()`，
+因此全部 LVGL Image 对象必须先由正常页面生命周期销毁。
 
 每个 App 节点拥有独立 Page 栈，App 节点本身组成前台历史：
 
@@ -750,6 +754,7 @@ BODY 并收紧间距。每行显示 52 px 图标、SMALL 状态文字（“前�
   切换到 Home 并停止符合条件的任务。
   成功时关闭切换器，失败时显示“清除失败”及剩余任务。
 
+切换器初始化时创建隐藏的根对象和两个暂停的定时器。首次打开时构建子控件，关闭时清空任务行。
 UI 定时器保存单次操作和稳定的 App ID，等输入分发结束后执行。隐藏或重建列表会取消
 未执行的操作。关闭和清除期间，忙碌遮罩拦截后续点击。熄屏时隐藏切换器并释放任务行，
 重新打开时从顶部显示。deinit 释放定时器和常驻的 Sys Layer 对象树。
@@ -855,15 +860,16 @@ POWER、HOME、touch 和 system wake 通过 generation/pending 状态合并。st
 resume_commit`。面板显示和物理触摸只在完整恢复帧提交后启用，避免旧帧、触摸穿透和
 DMA 未完成。
 
-ESP32-S3 非 TE 显示路径的三个容量参数承担不同职责：App Manager 默认使用两块 33 行
-PSRAM 绘制缓冲（共 48,576 B）。BSP 请求每次 SPI 传输 5 行（3,680 B），队列深度为 2。
+ESP32-S3 非 TE 显示路径默认使用两块 112 行的 PSRAM 绘制缓冲（共 164,864 B），
+448 行的整帧分四次绘制。BSP 请求每次 SPI 传输 5 行（3,680 B），队列深度为 2。
 IDF 6.1 将事务上限向上取整到 4,092 B，内部 DMA 中转缓冲同时最多容纳 8,184 B
 像素数据，不含分配器开销。软件绘制支持 `RGB565_SWAPPED` 时，S3 固件直接按面板字节序
 绘制，适配器跳过整条缓冲的字节交换。不透明快照在动画前原地转换一次字节序，FADE 的
 目标快照保留原生 RGB565 供混合使用。P4 和模拟器保留原生
 RGB565 绘制缓冲。S3 不启用 PSRAM 直 DMA，也不依赖周期性 SPI fence。
 
-`CONFIG_APP_MANAGER_DISPLAY_DIAGNOSTICS` 仅用于开发验收。启用后，低优先级 PSRAM 栈
+`CONFIG_APP_MANAGER_DISPLAY_DIAGNOSTICS` 用于开发阶段的真机测量。模拟器同步该配置，
+基准测试 API 返回 `ESP_ERR_NOT_SUPPORTED`。真机启用后，低优先级 PSRAM 栈
 任务周期采样 adapter FPS、DMA/internal heap 和 PSRAM；LVGL display event 同时记录
 render、flush、flush-wait，panel 代理记录提交次数、像素、失败和同步调用耗时。
 presentation 只在 `lv_anim_get()` 确认真正启动后记录动画边界，并按具体 effect 汇总

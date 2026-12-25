@@ -18,6 +18,7 @@
 #include "app_manager_lifecycle.h"
 #include "app_manager_lifecycle_internal.h"
 #include "app_manager_mailbox.h"
+#include "app_manager_memory.h"
 #include "app_manager_navigation.h"
 #include "app_manager_presentation.h"
 #include "app_manager_task_switcher.h"
@@ -44,15 +45,13 @@ typedef struct navigation_command
     void *completion_context;
     esp_err_t result;
     SemaphoreHandle_t done;
-#ifndef HOST_TEST
-    StaticSemaphore_t done_storage;
-#endif
 } navigation_command_t;
 
-static navigation_command_t s_commands[APP_MANAGER_NAV_COMMAND_CAPACITY];
+static APP_MANAGER_EXT_BSS navigation_command_t s_commands[APP_MANAGER_NAV_COMMAND_CAPACITY];
 static SemaphoreHandle_t s_lock;
 #ifndef HOST_TEST
     static StaticSemaphore_t s_lock_storage;
+    static StaticSemaphore_t s_done_storage[APP_MANAGER_NAV_COMMAND_CAPACITY];
 #endif
 static atomic_bool s_initialized;
 static atomic_bool s_accepting;
@@ -94,21 +93,10 @@ static navigation_command_t *_navigation_alloc_locked(
         {
             command = &s_commands[index];
             command->in_use = true;
-            command->synchronous = false;
-            command->executing = false;
-            command->completed = false;
-            command->cancelled = false;
-            command->screen_access_owned = false;
-            command->navigation_started = false;
-            command->keep_switcher_alive = false;
-            command->system_op = APP_MANAGER_NAV_SYSTEM_NONE;
             if (request != NULL)
             {
                 command->request = *request;
             }
-            command->completion = NULL;
-            command->completion_context = NULL;
-            command->result = ESP_OK;
             (void)xSemaphoreTake(command->done, 0);
             break;
         }
@@ -118,21 +106,11 @@ static navigation_command_t *_navigation_alloc_locked(
 
 static void _navigation_free_locked(navigation_command_t *command)
 {
-    command->in_use = false;
-    command->synchronous = false;
-    command->executing = false;
-    command->completed = false;
-    command->cancelled = false;
-    command->screen_access_owned = false;
-    command->navigation_started = false;
-    command->keep_switcher_alive = false;
-    command->system_op = APP_MANAGER_NAV_SYSTEM_NONE;
-    memset(&command->request, 0, sizeof(command->request));
-    memset(command->app_id, 0, sizeof(command->app_id));
-    memset(command->page_id, 0, sizeof(command->page_id));
-    command->completion = NULL;
-    command->completion_context = NULL;
-    command->result = ESP_OK;
+    /* Only the completion semaphore lives for the lifetime of the pool. */
+    *command = (navigation_command_t)
+    {
+        .done = command->done
+    };
 }
 
 static bool _navigation_admission_allowed(void)
@@ -714,7 +692,7 @@ esp_err_t app_manager_navigation_init(void)
     {
 #ifndef HOST_TEST
         s_commands[index].done =
-            xSemaphoreCreateBinaryStatic(&s_commands[index].done_storage);
+            xSemaphoreCreateBinaryStatic(&s_done_storage[index]);
 #else
         s_commands[index].done = xSemaphoreCreateBinary();
 #endif

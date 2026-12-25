@@ -88,12 +88,6 @@ static mailbox_command_t *_mailbox_command_alloc_locked(void)
         {
             command = &s_commands[i];
             command->in_use = true;
-            command->synchronous = false;
-            command->executing = false;
-            command->completed = false;
-            command->cancelled = false;
-            command->arg = NULL;
-            command->result = ESP_OK;
             (void)xSemaphoreTake(command->done, 0);
             break;
         }

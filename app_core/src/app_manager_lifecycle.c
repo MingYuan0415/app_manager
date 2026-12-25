@@ -17,6 +17,7 @@
 #include "app_manager_lifecycle.h"
 #include "app_manager_lifecycle_internal.h"
 #include "app_manager_mailbox.h"
+#include "app_manager_memory.h"
 #include "app_manager_nav_model.h"
 #include "app_manager_presentation.h"
 
@@ -81,7 +82,7 @@ typedef struct lifecycle_transition_state
     void *completion_context;
 } lifecycle_transition_state_t;
 
-static app_manager_nav_model_t s_model;
+static APP_MANAGER_EXT_BSS app_manager_nav_model_t s_model;
 static lifecycle_settings_t s_settings;
 static lifecycle_transition_state_t s_transition;
 static app_manager_page_node_t *s_handler_page;

@@ -236,24 +236,27 @@ static int32_t _presentation_snapshot_lerp(int32_t start, int32_t end,
            APP_MANAGER_PRESENTATION_SNAPSHOT_PROGRESS_MAX;
 }
 
+static void _presentation_snapshot_raise(void)
+{
+    lv_obj_t *overlay = s_presentation.snapshot_overlay;
+    if (lv_obj_is_valid(overlay) &&
+            lv_obj_get_child(s_presentation.to_screen, -1) != overlay)
+    {
+        lv_obj_move_to_index(overlay, -1);
+    }
+}
+
 static void _presentation_snapshot_progress_cb(void *variable,
         int32_t progress)
 {
-    app_manager_presentation_state_t *presentation = variable;
-    int32_t from_x = 0;
-    int32_t from_y = 0;
-    int32_t to_x = 0;
-    int32_t to_y = 0;
-    lv_opa_t to_opa = LV_OPA_COVER;
+    lv_obj_t *from = s_presentation.snapshot_from_image;
+    lv_obj_t *to = s_presentation.snapshot_to_image;
     const int32_t width = (int32_t)s_presentation.snapshot_width;
     const int32_t height = (int32_t)s_presentation.snapshot_height;
 
-    if (presentation != &s_presentation || !s_presentation.running ||
+    if (variable != &s_presentation || !s_presentation.running ||
             !s_presentation.snapshot_running ||
-            s_presentation.snapshot_from_image == NULL ||
-            s_presentation.snapshot_to_image == NULL ||
-            !lv_obj_is_valid(s_presentation.snapshot_from_image) ||
-            !lv_obj_is_valid(s_presentation.snapshot_to_image))
+            !lv_obj_is_valid(from) || !lv_obj_is_valid(to))
     {
         return;
     }
@@ -270,48 +273,48 @@ static void _presentation_snapshot_progress_cb(void *variable,
     switch (s_presentation.snapshot_effect)
     {
     case APP_MANAGER_TRANSITION_FADE:
-        to_opa = (lv_opa_t)_presentation_snapshot_lerp(
-                     LV_OPA_TRANSP, LV_OPA_COVER, progress);
+        lv_obj_set_style_opa(to, (lv_opa_t)_presentation_snapshot_lerp(
+                                 LV_OPA_TRANSP, LV_OPA_COVER, progress), 0);
         break;
     case APP_MANAGER_TRANSITION_COVER_LEFT:
-        to_x = _presentation_snapshot_lerp(width, 0, progress);
+        lv_obj_set_x(to, _presentation_snapshot_lerp(width, 0, progress));
         break;
     case APP_MANAGER_TRANSITION_COVER_RIGHT:
-        to_x = _presentation_snapshot_lerp(-width, 0, progress);
+        lv_obj_set_x(to, _presentation_snapshot_lerp(-width, 0, progress));
         break;
     case APP_MANAGER_TRANSITION_COVER_UP:
-        to_y = _presentation_snapshot_lerp(height, 0, progress);
+        lv_obj_set_y(to, _presentation_snapshot_lerp(height, 0, progress));
         break;
     case APP_MANAGER_TRANSITION_COVER_DOWN:
-        to_y = _presentation_snapshot_lerp(-height, 0, progress);
+        lv_obj_set_y(to, _presentation_snapshot_lerp(-height, 0, progress));
         break;
     case APP_MANAGER_TRANSITION_PUSH_LEFT:
-        to_x = _presentation_snapshot_lerp(width, 0, progress);
-        from_x = _presentation_snapshot_lerp(0, -width, progress);
+        lv_obj_set_x(to, _presentation_snapshot_lerp(width, 0, progress));
+        lv_obj_set_x(from, _presentation_snapshot_lerp(0, -width, progress));
         break;
     case APP_MANAGER_TRANSITION_PUSH_RIGHT:
-        to_x = _presentation_snapshot_lerp(-width, 0, progress);
-        from_x = _presentation_snapshot_lerp(0, width, progress);
+        lv_obj_set_x(to, _presentation_snapshot_lerp(-width, 0, progress));
+        lv_obj_set_x(from, _presentation_snapshot_lerp(0, width, progress));
         break;
     case APP_MANAGER_TRANSITION_PUSH_UP:
-        to_y = _presentation_snapshot_lerp(height, 0, progress);
-        from_y = _presentation_snapshot_lerp(0, -height, progress);
+        lv_obj_set_y(to, _presentation_snapshot_lerp(height, 0, progress));
+        lv_obj_set_y(from, _presentation_snapshot_lerp(0, -height, progress));
         break;
     case APP_MANAGER_TRANSITION_PUSH_DOWN:
-        to_y = _presentation_snapshot_lerp(-height, 0, progress);
-        from_y = _presentation_snapshot_lerp(0, height, progress);
+        lv_obj_set_y(to, _presentation_snapshot_lerp(-height, 0, progress));
+        lv_obj_set_y(from, _presentation_snapshot_lerp(0, height, progress));
         break;
     case APP_MANAGER_TRANSITION_REVEAL_LEFT:
-        from_x = _presentation_snapshot_lerp(0, -width, progress);
+        lv_obj_set_x(from, _presentation_snapshot_lerp(0, -width, progress));
         break;
     case APP_MANAGER_TRANSITION_REVEAL_RIGHT:
-        from_x = _presentation_snapshot_lerp(0, width, progress);
+        lv_obj_set_x(from, _presentation_snapshot_lerp(0, width, progress));
         break;
     case APP_MANAGER_TRANSITION_REVEAL_UP:
-        from_y = _presentation_snapshot_lerp(0, -height, progress);
+        lv_obj_set_y(from, _presentation_snapshot_lerp(0, -height, progress));
         break;
     case APP_MANAGER_TRANSITION_REVEAL_DOWN:
-        from_y = _presentation_snapshot_lerp(0, height, progress);
+        lv_obj_set_y(from, _presentation_snapshot_lerp(0, height, progress));
         break;
     case APP_MANAGER_TRANSITION_NONE:
     case APP_MANAGER_TRANSITION_DEFAULT:
@@ -320,17 +323,7 @@ static void _presentation_snapshot_progress_cb(void *variable,
         break;
     }
 
-    lv_obj_set_pos(s_presentation.snapshot_from_image, from_x, from_y);
-    lv_obj_set_pos(s_presentation.snapshot_to_image, to_x, to_y);
-    if (s_presentation.snapshot_effect == APP_MANAGER_TRANSITION_FADE || progress == 0)
-    {
-        lv_obj_set_style_opa(s_presentation.snapshot_to_image, to_opa, 0);
-    }
-    if (s_presentation.snapshot_overlay != NULL &&
-            lv_obj_is_valid(s_presentation.snapshot_overlay))
-    {
-        lv_obj_move_to_index(s_presentation.snapshot_overlay, -1);
-    }
+    _presentation_snapshot_raise();
 }
 
 static void _presentation_snapshot_animation_completed(lv_anim_t *animation)
@@ -343,8 +336,6 @@ static void _presentation_snapshot_animation_completed(lv_anim_t *animation)
         return;
     }
 
-    _presentation_snapshot_progress_cb(&s_presentation,
-                                       APP_MANAGER_PRESENTATION_SNAPSHOT_PROGRESS_MAX);
     _presentation_snapshot_release();
     if (_presentation_screen_is_valid(s_presentation.to_screen))
     {
@@ -460,7 +451,6 @@ static esp_err_t _presentation_start_snapshot(
 
     s_presentation.snapshot_effect = effect;
     s_presentation.snapshot_running = true;
-    _presentation_snapshot_progress_cb(&s_presentation, 0);
 
     lv_anim_init(&animation);
     lv_anim_set_var(&animation, &s_presentation);
@@ -490,7 +480,9 @@ static esp_err_t _presentation_start_snapshot(
         goto fallback;
     }
 
-    _presentation_snapshot_progress_cb(&s_presentation, 0);
+    /* Early apply set the initial frame. Screen load callbacks may have
+     * appended new widgets above the overlay. */
+    _presentation_snapshot_raise();
     app_manager_display_diagnostics_snapshot_prepare_finished(false);
     s_presentation.diagnostics_started = true;
     app_manager_display_diagnostics_transition_started(effect);

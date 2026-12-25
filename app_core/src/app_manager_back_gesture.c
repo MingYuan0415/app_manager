@@ -2,15 +2,12 @@
 
 #ifndef HOST_TEST
     #include "mt_log.h"
-    #include "esp_attr.h"
     #include "freertos/FreeRTOS.h"
     #include "freertos/task.h"
-    #define APP_MANAGER_EXT_BSS EXT_RAM_BSS_ATTR
 #else
     #include <stdio.h>
     #include <unistd.h>
     #define LOG_W(fmt, ...) fprintf(stderr, "[W][%s] " fmt "\n", DBG_TAG, ##__VA_ARGS__)
-    #define APP_MANAGER_EXT_BSS
 #endif
 
 #include "app_manager_power_menu.h"
@@ -20,6 +17,7 @@
 #include "app_manager_control_center.h"
 #include "app_manager_lifecycle.h"
 #include "app_manager_mailbox.h"
+#include "app_manager_memory.h"
 #include "app_manager_navigation.h"
 #include "app_manager_task_switcher.h"
 

@@ -251,23 +251,21 @@ bool app_manager_builtin_has_app(const char *app_id)
     return app_manager_builtin_find_by_id(app_id) != NULL;
 }
 
+/* Iterators may come from outside the table. Check the candidate index and
+ * exact pointer identity before accessing a descriptor. */
+static size_t _builtin_registry_index(const app_manager_app_desc_t *app)
+{
+    const uintptr_t offset = (uintptr_t)app - (uintptr_t)s_registry_apps;
+    const size_t index = offset / sizeof(*app);
+    return index < app_manager_builtin_app_count() && &s_registry_apps[index] == app ?
+           index : s_registry_app_count;
+}
+
 const app_manager_page_route_t *app_manager_builtin_find_page(
     const app_manager_app_desc_t *app, const char *page_id)
 {
-    if (!s_registry_validated || app == NULL)
-    {
-        return NULL;
-    }
-    bool known_app = false;
-    for (size_t i = 0; i < s_registry_app_count; ++i)
-    {
-        if (&s_registry_apps[i] == app)
-        {
-            known_app = true;
-            break;
-        }
-    }
-    return known_app ? _builtin_find_page_in(app, page_id) : NULL;
+    return _builtin_registry_index(app) < s_registry_app_count ?
+           _builtin_find_page_in(app, page_id) : NULL;
 }
 
 int app_manager_builtin_discover(void)
@@ -293,16 +291,6 @@ const app_manager_app_desc_t *app_manager_builtin_list_open(void)
 const app_manager_app_desc_t *app_manager_builtin_list_get_next(
     const app_manager_app_desc_t *previous)
 {
-    if (!s_registry_validated || previous == NULL)
-    {
-        return NULL;
-    }
-    for (size_t i = 0; i < s_registry_app_count; ++i)
-    {
-        if (&s_registry_apps[i] == previous)
-        {
-            return app_manager_builtin_enumerate(i + 1U);
-        }
-    }
-    return NULL;
+    const size_t index = _builtin_registry_index(previous);
+    return app_manager_builtin_enumerate(index + 1U);
 }

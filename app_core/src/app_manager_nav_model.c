@@ -107,7 +107,6 @@ app_manager_app_node_t *app_manager_nav_model_alloc_app(
     {
         if (!model->apps[index].in_use)
         {
-            memset(&model->apps[index], 0, sizeof(model->apps[index]));
             model->apps[index].in_use = true;
             return &model->apps[index];
         }
@@ -129,10 +128,9 @@ app_manager_page_node_t *app_manager_nav_model_alloc_page(
     {
         if (!model->pages[index].in_use)
         {
-            uint32_t generation = model->pages[index].generation + 1U;
-            memset(&model->pages[index], 0, sizeof(model->pages[index]));
+            /* Init and release clear the slot except for its generation. */
             model->pages[index].in_use = true;
-            model->pages[index].generation = generation;
+            ++model->pages[index].generation;
             model->pages[index].route = route;
             if (memory_size > 0)
             {

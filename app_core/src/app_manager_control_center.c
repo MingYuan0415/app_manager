@@ -4,7 +4,6 @@
     #include "mt_log.h"
     #include "freertos/FreeRTOS.h"
     #include "freertos/task.h"
-    #include "esp_attr.h"
 #else
     #include <stdio.h>
     #define LOG_W(fmt, ...) fprintf(stderr, "[W][%s] " fmt "\n", DBG_TAG, ##__VA_ARGS__)
@@ -17,6 +16,7 @@
 #include "app_manager_control_detail.h"
 #include "app_manager_lifecycle.h"
 #include "app_manager_mailbox.h"
+#include "app_manager_memory.h"
 #include "app_manager_navigation.h"
 #include "app_manager_task_switcher.h"
 #include "app_theme_colors.h"
@@ -135,7 +135,7 @@ typedef struct app_manager_control_center
     lv_timer_t *poll_timer;
 } app_manager_control_center_t;
 
-static app_manager_control_center_t s_cc;
+static APP_MANAGER_EXT_BSS app_manager_control_center_t s_cc;
 /* Cross-task snapshots. s_cc itself is UI-worker-only; these mirror the
  * fields that public getters read from arbitrary tasks. */
 static atomic_bool s_policy_published;
@@ -984,7 +984,6 @@ static void _cc_retry_cards(void)
     if (changed)
     {
         _cc_update_card_section();
-        _cc_refresh_cards();
     }
 }
 
@@ -1002,8 +1001,8 @@ static void _cc_sync_cards(void)
     const size_t active_count = _cc_collect_active_cards(active);
     if (_cc_cards_match(active, active_count))
     {
-        _cc_refresh_cards();
         _cc_retry_cards();
+        _cc_refresh_cards();
         return;
     }
 

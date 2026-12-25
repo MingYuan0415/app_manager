@@ -5,6 +5,7 @@
 #include "app_manager_control_center.h"
 #include "app_manager_lifecycle.h"
 #include "app_manager_lifecycle_internal.h"
+#include "app_manager_memory.h"
 #include "app_manager_navigation.h"
 #include "app_manager_task_switcher.h"
 #include "app_theme_colors.h"
@@ -91,7 +92,7 @@ typedef struct task_switcher
     size_t task_count;
 } task_switcher_t;
 
-static task_switcher_t s_switcher;
+static APP_MANAGER_EXT_BSS task_switcher_t s_switcher;
 static atomic_bool s_visible_published;
 
 static void _switcher_event(lv_event_t *event);
@@ -243,23 +244,16 @@ static void _switcher_build_header(void)
     s_switcher.clear_label = _switcher_label(s_switcher.clear, LV_SIZE_CONTENT,
         app_manager_get_font(APP_THEME_FONT_SMALL), APP_THEME_COLOR_CORAL, "确认清除");
     lv_obj_center(s_switcher.clear_label);
+    s_switcher.back_icon = app_manager_control_icon(s_switcher.back,
+        APP_MANAGER_IMAGE_UI_BACK, 28, LV_SYMBOL_LEFT);
+    lv_obj_center(s_switcher.back_icon);
+    s_switcher.clear_icon = app_manager_control_icon(s_switcher.clear,
+        APP_MANAGER_IMAGE_UI_TRASH, 28, LV_SYMBOL_TRASH);
+    lv_obj_center(s_switcher.clear_icon);
 }
 
 static void _switcher_header(bool confirm)
 {
-    /* The surface is allocated before the image catalog is ready. */
-    if (s_switcher.back_icon == NULL)
-    {
-        s_switcher.back_icon = app_manager_control_icon(s_switcher.back,
-            APP_MANAGER_IMAGE_UI_BACK, 28, LV_SYMBOL_LEFT);
-        lv_obj_center(s_switcher.back_icon);
-    }
-    if (s_switcher.clear_icon == NULL)
-    {
-        s_switcher.clear_icon = app_manager_control_icon(s_switcher.clear,
-            APP_MANAGER_IMAGE_UI_TRASH, 28, LV_SYMBOL_TRASH);
-        lv_obj_center(s_switcher.clear_icon);
-    }
     lv_obj_set_width(s_switcher.back, confirm ? 68 : TS_BUTTON_SIZE);
     lv_obj_set_hidden(s_switcher.back_icon, confirm);
     lv_obj_set_hidden(s_switcher.back_label, !confirm);
@@ -673,7 +667,6 @@ static void _switcher_build_surface(void)
     lv_obj_t *root = s_switcher.root;
     lv_obj_remove_style_all(root);
     lv_obj_set_size(root, LV_PCT(100), LV_PCT(100));
-    lv_obj_set_hidden(root, true);
     lv_obj_set_floating(root, true);
     lv_obj_set_clickable(root, true);
     lv_obj_set_scrollable(root, false);
@@ -748,7 +741,7 @@ esp_err_t app_manager_task_switcher_init(void *display)
     {
         return ESP_ERR_NO_MEM;
     }
-    _switcher_build_surface();
+    lv_obj_set_hidden(s_switcher.root, true);
     s_switcher.memory_timer = lv_timer_create(_switcher_update_memory, 1000U, NULL);
     s_switcher.action_timer = lv_timer_create(_switcher_dispatch, 0, NULL);
     if (s_switcher.memory_timer == NULL || s_switcher.action_timer == NULL)
@@ -790,6 +783,10 @@ esp_err_t app_manager_task_switcher_show(void)
     {
         _switcher_hide();
         return ESP_OK;
+    }
+    if (s_switcher.list == NULL)
+    {
+        _switcher_build_surface();
     }
     lv_obj_move_to_index(s_switcher.root, -1);
     lv_obj_set_hidden(s_switcher.root, false);

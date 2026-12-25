@@ -28,10 +28,11 @@
 #include "esp_lcd_panel_ops.h"
 #include "esp_lcd_touch.h"
 #include "esp_lv_adapter.h"
-#if CONFIG_APP_MANAGER_DISPLAY_DIAGNOSTICS
+#if APP_MANAGER_DISPLAY_DIAGNOSTICS_ENABLED
     #include "esp_timer.h"
 #endif
 #include <stdatomic.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define APP_ADAPTER_PARTIAL_BUFFER_HEIGHT \
@@ -127,7 +128,7 @@ static esp_err_t _app_adapter_submit_bitmap(lv_display_t *display,
         int x_start, int y_start, int x_end, int y_end,
         const void *color_map)
 {
-#if CONFIG_APP_MANAGER_DISPLAY_DIAGNOSTICS
+#if APP_MANAGER_DISPLAY_DIAGNOSTICS_ENABLED
     const int64_t start_us = esp_timer_get_time();
     const uint32_t pixel_count = (uint32_t)(x_end - x_start) *
                                  (uint32_t)(y_end - y_start);
@@ -143,7 +144,7 @@ static esp_err_t _app_adapter_submit_bitmap(lv_display_t *display,
                              lv_display_flush_is_last(display));
     }
 #endif
-#if CONFIG_APP_MANAGER_DISPLAY_DIAGNOSTICS
+#if APP_MANAGER_DISPLAY_DIAGNOSTICS_ENABLED
     if (display != NULL)
     {
         app_manager_display_diagnostics_record_submit(display,
@@ -627,12 +628,24 @@ esp_err_t app_manager_get_image(uint32_t semantic_id,
     {
         return ESP_ERR_INVALID_STATE;
     }
-    for (size_t index = 0U; index < s_image_resource_count; ++index)
+    size_t begin = 0U;
+    size_t end = s_image_resource_count;
+    while (begin < end)
     {
-        if (s_image_resources[index].semantic_id == semantic_id)
+        const size_t index = begin + (end - begin) / 2U;
+        const app_image_resource_t *resource = &s_image_resources[index];
+        if (resource->semantic_id == semantic_id)
         {
-            *image = &s_image_resources[index].image;
+            *image = &resource->image;
             return ESP_OK;
+        }
+        if (resource->semantic_id < semantic_id)
+        {
+            begin = index + 1U;
+        }
+        else
+        {
+            end = index;
         }
     }
     return ESP_ERR_NOT_FOUND;
@@ -683,6 +696,13 @@ static esp_err_t _app_adapter_mount_resources(
         return result;
     }
     return result;
+}
+
+static int _app_adapter_compare_images(const void *left, const void *right)
+{
+    const app_image_resource_t *a = left;
+    const app_image_resource_t *b = right;
+    return (a->semantic_id > b->semantic_id) - (a->semantic_id < b->semantic_id);
 }
 
 static esp_err_t _app_adapter_initialize_images(
@@ -740,14 +760,6 @@ static esp_err_t _app_adapter_initialize_images(
         {
             return ESP_ERR_INVALID_SIZE;
         }
-        for (size_t previous = 0U; previous < index; ++previous)
-        {
-            if (s_image_resources[previous].semantic_id ==
-                    binding->semantic_id)
-            {
-                return ESP_ERR_INVALID_ARG;
-            }
-        }
         s_image_resources[index].semantic_id = binding->semantic_id;
         s_image_resources[index].image = (lv_image_dsc_t)
         {
@@ -755,6 +767,18 @@ static esp_err_t _app_adapter_initialize_images(
             .data_size = (uint32_t)expected_data_size,
             .data = memory + sizeof(header),
         };
+    }
+
+    /* Sort once before publishing any descriptor pointers to LVGL. */
+    qsort(s_image_resources, s_image_resource_count, sizeof(*s_image_resources),
+          _app_adapter_compare_images);
+    for (size_t index = 1U; index < s_image_resource_count; ++index)
+    {
+        if (s_image_resources[index - 1U].semantic_id ==
+                s_image_resources[index].semantic_id)
+        {
+            return ESP_ERR_INVALID_ARG;
+        }
     }
     return ESP_OK;
 }
@@ -821,36 +845,69 @@ static esp_err_t _app_adapter_load_fonts(char drive_letter,
 }
 #endif
 
-static esp_err_t _app_adapter_presentation_init_on_ui(void *arg)
-{
-    (void)arg;
-    return app_manager_presentation_init();
-}
-
-static esp_err_t _app_adapter_gesture_init_on_ui(void *arg)
-{
-    (void)arg;
-    return app_manager_back_gesture_init(s_display, s_touch);
-}
-
-static esp_err_t _app_adapter_switcher_init_on_ui(void *arg)
-{
-    (void)arg;
-    return app_manager_task_switcher_init(s_display);
-}
-
-static esp_err_t _app_adapter_control_center_init_on_ui(void *arg)
+/* Publish each completed step before starting the next so partial startup
+ * can use the same teardown as normal shutdown. */
+static esp_err_t _app_adapter_runtime_init_on_ui(void *arg)
 {
     const app_manager_config_t *config = arg;
+    esp_err_t result = app_manager_presentation_init();
+    if (result != ESP_OK)
+    {
+        return result;
+    }
+    s_presentation_ready = true;
+    result = app_manager_charging_init();
+    if (result != ESP_OK)
+    {
+        return result;
+    }
+    s_charging_ready = true;
+    result = app_manager_task_switcher_init(s_display);
+    if (result != ESP_OK)
+    {
+        return result;
+    }
+    s_switcher_ready = true;
+
+    result = app_manager_lifecycle_configure(
+                 config->max_resident_apps, config->resident_policy,
+                 &config->app_forward_transition,
+                 &config->app_back_transition,
+                 &config->page_forward_transition,
+                 &config->page_back_transition);
+    if (result != ESP_OK)
+    {
+        return result;
+    }
+    result = app_manager_lifecycle_init();
+    if (result != ESP_OK)
+    {
+        return result;
+    }
+    s_lifecycle_ready = true;
+    result = app_manager_navigation_init();
+    if (result != ESP_OK)
+    {
+        return result;
+    }
+    s_navigation_ready = true;
+
+    result = app_manager_back_gesture_init(s_display, s_touch);
+    if (result != ESP_OK)
+    {
+        return result;
+    }
+    s_gesture_ready = true;
+
     app_manager_power_menu_init(&config->power_ops, s_touch);
     app_manager_control_center_set_ops(&config->control_center_ops);
-    return app_manager_control_center_init(s_display, s_touch);
-}
-
-static esp_err_t _app_adapter_charging_init_on_ui(void *arg)
-{
-    (void)arg;
-    return app_manager_charging_init();
+    result = app_manager_control_center_init(s_display, s_touch);
+    if (result != ESP_OK)
+    {
+        return result;
+    }
+    s_control_center_ready = true;
+    return ESP_OK;
 }
 
 static esp_err_t _app_adapter_runtime_deinit_on_ui(void *arg)
@@ -1584,63 +1641,12 @@ static esp_err_t _app_adapter_start_services(
         return result;
     }
     s_registry_ready = true;
-    result = app_manager_ui_call(_app_adapter_presentation_init_on_ui,
-                                 NULL, UINT32_MAX);
-    if (result != ESP_OK)
-    {
-        return result;
-    }
-    s_presentation_ready = true;
-    result = app_manager_ui_call(_app_adapter_charging_init_on_ui,
-                                 NULL, UINT32_MAX);
-    if (result != ESP_OK)
-    {
-        return result;
-    }
-    s_charging_ready = true;
-    result = app_manager_ui_call(_app_adapter_switcher_init_on_ui,
-                                 NULL, UINT32_MAX);
-    if (result != ESP_OK)
-    {
-        return result;
-    }
-    s_switcher_ready = true;
-    result = app_manager_lifecycle_configure(
-                 config->max_resident_apps, config->resident_policy,
-                 &config->app_forward_transition,
-                 &config->app_back_transition,
-                 &config->page_forward_transition,
-                 &config->page_back_transition);
-    if (result != ESP_OK)
-    {
-        return result;
-    }
-    result = app_manager_lifecycle_init();
-    if (result != ESP_OK)
-    {
-        return result;
-    }
-    s_lifecycle_ready = true;
-    result = app_manager_navigation_init();
-    if (result != ESP_OK)
-    {
-        return result;
-    }
-    s_navigation_ready = true;
-    result = app_manager_ui_call(_app_adapter_gesture_init_on_ui,
-                                 NULL, UINT32_MAX);
-    if (result != ESP_OK)
-    {
-        return result;
-    }
-    s_gesture_ready = true;
-    result = app_manager_ui_call(_app_adapter_control_center_init_on_ui,
+    result = app_manager_ui_call(_app_adapter_runtime_init_on_ui,
                                  (void *)config, UINT32_MAX);
     if (result != ESP_OK)
     {
         return result;
     }
-    s_control_center_ready = true;
     s_control_ready = true;
     result = app_manager_control_init(config);
     if (result != ESP_OK)

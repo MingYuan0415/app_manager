@@ -273,6 +273,10 @@ static void _test_memory_capacity_and_scrub(void)
         .handler = _page_handler,
         .memory_size = 1U,
     };
+    static const app_manager_page_definition_t empty_definition =
+    {
+        .handler = _page_handler,
+    };
     static const app_manager_page_route_t full_route =
     {
         .page_id = "full",
@@ -288,6 +292,11 @@ static void _test_memory_capacity_and_scrub(void)
         .page_id = "small",
         .definition = &small_definition,
     };
+    static const app_manager_page_route_t empty_route =
+    {
+        .page_id = "empty",
+        .definition = &empty_definition,
+    };
     app_manager_nav_model_t model;
     assert(app_manager_nav_model_init(&model) == ESP_OK);
     assert(app_manager_nav_model_alloc_page(&model, &oversized_route) == NULL);
@@ -301,9 +310,20 @@ static void _test_memory_capacity_and_scrub(void)
     assert(app_manager_nav_model_alloc_page(&model, &small_route) == NULL);
     memset(pages[3]->private_memory, 0xFF, APP_MANAGER_PAGE_STATE_BYTES);
     void *memory = pages[3]->private_memory;
+    uint32_t generation = pages[3]->generation;
+    pages[3]->cleanup_pending = true;
     app_manager_nav_model_free_page(&model, pages[3]);
-    pages[3] = app_manager_nav_model_alloc_page(&model, &full_route);
-    assert(pages[3] != NULL);
+    assert(app_manager_nav_model_alloc_page(&model, &empty_route) == pages[3]);
+    assert(pages[3]->generation == generation + 1U);
+    assert(pages[3]->private_memory == NULL);
+    assert(!pages[3]->cleanup_pending);
+    app_manager_nav_model_free_page(&model, pages[3]);
+    assert(app_manager_nav_model_alloc_page(&model, &small_route) == pages[3]);
+    assert(pages[3]->private_memory == memory);
+    memset(memory, 0xA5, 1U);
+    app_manager_nav_model_free_page(&model, pages[3]);
+    assert(app_manager_nav_model_alloc_page(&model, &full_route) == pages[3]);
+    assert(pages[3]->generation == generation + 3U);
     assert(pages[3]->private_memory == memory);
     const uint8_t *bytes = pages[3]->private_memory;
     for (size_t index = 0; index < APP_MANAGER_PAGE_STATE_BYTES; index++)

@@ -6,6 +6,14 @@
 
 #include "lvgl.h"
 
+/* The simulator mirrors firmware Kconfig. Only the device and host tests
+ * provide the panel, heap and FreeRTOS diagnostics backend. */
+#if CONFIG_APP_MANAGER_DISPLAY_DIAGNOSTICS && (defined(ESP_PLATFORM) || defined(HOST_TEST))
+    #define APP_MANAGER_DISPLAY_DIAGNOSTICS_ENABLED 1
+#else
+    #define APP_MANAGER_DISPLAY_DIAGNOSTICS_ENABLED 0
+#endif
+
 /** @brief Start display diagnostics for a registered LVGL display. */
 esp_err_t app_manager_display_diagnostics_start(lv_display_t *display);
 
@@ -20,7 +28,7 @@ void app_manager_display_diagnostics_record_submit(lv_display_t *display,
         esp_err_t result);
 
 /** @brief Record that an LVGL animation was confirmed as started. */
-#if CONFIG_APP_MANAGER_DISPLAY_DIAGNOSTICS
+#if APP_MANAGER_DISPLAY_DIAGNOSTICS_ENABLED
 void app_manager_display_diagnostics_transition_started(
     app_manager_transition_effect_t effect);
 

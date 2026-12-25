@@ -5,16 +5,24 @@ bool host_charging_visible;
 bool host_charging_should_restore;
 unsigned host_charging_show_count;
 unsigned host_charging_suspend_count;
+esp_err_t host_charging_init_result;
+bool host_charging_initialized;
 
 extern void host_surface_record(char tag);
 
 esp_err_t app_manager_charging_init(void)
 {
+    if (host_charging_init_result != ESP_OK)
+    {
+        return host_charging_init_result;
+    }
+    host_charging_initialized = true;
     return ESP_OK;
 }
 
 esp_err_t app_manager_charging_deinit(void)
 {
+    host_charging_initialized = false;
     return ESP_OK;
 }
 

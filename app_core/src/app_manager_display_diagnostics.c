@@ -3,7 +3,7 @@
 
 #include "app_manager_display_diagnostics_priv.h"
 
-#if CONFIG_APP_MANAGER_DISPLAY_DIAGNOSTICS
+#if APP_MANAGER_DISPLAY_DIAGNOSTICS_ENABLED
 #include "app_manager_mailbox.h"
 #include "esp_heap_caps.h"
 #include "esp_lv_adapter.h"

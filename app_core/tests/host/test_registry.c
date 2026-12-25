@@ -83,6 +83,10 @@ static void _test_valid_registry_and_shared_definition(void)
     assert(app_manager_builtin_app_count() == 2U);
     assert(app_manager_builtin_enumerate(0U) == &s_valid_apps[0]);
     assert(app_manager_builtin_enumerate(2U) == NULL);
+    assert(app_manager_builtin_list_open() == &s_valid_apps[0]);
+    assert(app_manager_builtin_list_get_next(&s_valid_apps[0]) == &s_valid_apps[1]);
+    assert(app_manager_builtin_list_get_next(&s_valid_apps[1]) == NULL);
+    assert(app_manager_builtin_list_get_next(NULL) == NULL);
     assert(app_manager_builtin_find_by_id("settings") == &s_valid_apps[1]);
     assert(app_manager_builtin_has_app("home"));
     assert(app_manager_builtin_has_app("settings"));
@@ -95,11 +99,13 @@ static void _test_valid_registry_and_shared_definition(void)
 
     const app_manager_app_desc_t unknown_app = s_valid_apps[0];
     assert(app_manager_builtin_find_page(&unknown_app, "root") == NULL);
+    assert(app_manager_builtin_list_get_next(&unknown_app) == NULL);
     assert(app_manager_register_builtin_descriptors(NULL, 0U) ==
            ESP_ERR_INVALID_STATE);
 
     app_manager_builtin_registry_reset();
     assert(app_manager_builtin_find_by_id("home") == NULL);
+    assert(app_manager_builtin_list_get_next(&s_valid_apps[0]) == NULL);
     assert(app_manager_builtin_app_count() == 0U);
 }
 

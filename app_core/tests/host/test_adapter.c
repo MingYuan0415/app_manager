@@ -188,13 +188,19 @@ extern bool host_charging_visible;
 extern bool host_charging_should_restore;
 extern unsigned host_charging_show_count;
 extern unsigned host_charging_suspend_count;
+extern esp_err_t host_charging_init_result;
+extern bool host_charging_initialized;
 extern bool host_control_center_visible;
 extern unsigned host_control_center_show_count;
 extern unsigned host_control_center_suspend_count;
 extern unsigned host_control_center_resume_count;
+extern esp_err_t host_control_center_init_result;
+extern bool host_control_center_initialized;
 extern bool host_task_switcher_visible;
 extern unsigned host_task_switcher_show_count;
 extern unsigned host_task_switcher_suspend_count;
+extern esp_err_t host_task_switcher_init_result;
+extern bool host_task_switcher_initialized;
 extern char host_surface_order[8];
 extern unsigned host_surface_order_count;
 static bool s_touch_gpio_irq_enabled;
@@ -336,13 +342,19 @@ static void _mock_reset(void)
     host_charging_should_restore = false;
     host_charging_show_count = 0U;
     host_charging_suspend_count = 0U;
+    host_charging_init_result = ESP_OK;
+    host_charging_initialized = false;
     host_control_center_visible = false;
     host_control_center_show_count = 0U;
     host_control_center_suspend_count = 0U;
     host_control_center_resume_count = 0U;
+    host_control_center_init_result = ESP_OK;
+    host_control_center_initialized = false;
     host_task_switcher_visible = false;
     host_task_switcher_show_count = 0U;
     host_task_switcher_suspend_count = 0U;
+    host_task_switcher_init_result = ESP_OK;
+    host_task_switcher_initialized = false;
     host_surface_order_count = 0U;
     s_touch_gpio_irq_enabled = false;
     s_touch_enabled_at_display_commit = false;
@@ -1724,6 +1736,9 @@ static void _check_clean_state(void)
     CHECK(!s_lifecycle_admission_closed);
     CHECK(!s_gesture_accepting);
     CHECK(s_gesture_suspended);
+    CHECK(!host_charging_initialized);
+    CHECK(!host_control_center_initialized);
+    CHECK(!host_task_switcher_initialized);
     CHECK(!s_touch_enabled);
     CHECK(!s_touch_gpio_irq_enabled);
 #if CONFIG_APP_MANAGER_DISPLAY_DIAGNOSTICS
@@ -1737,6 +1752,7 @@ static void _init_then_deinit_successfully(void)
     unsigned font_init_calls = s_calls[MOCK_FONT_INIT];
     unsigned theme_attach_calls = s_calls[MOCK_THEME_LVGL_ATTACH];
     unsigned theme_detach_calls = s_calls[MOCK_THEME_LVGL_DETACH];
+    unsigned ui_calls = s_calls[MOCK_UI_CALL];
     CHECK(app_manager_init(&config) == ESP_OK);
     CHECK(app_manager_is_initialized());
     const app_manager_device_info_t *device_info =
@@ -1747,6 +1763,10 @@ static void _init_then_deinit_successfully(void)
     CHECK(s_live.fonts == APP_THEME_FONT_MAX);
     CHECK(s_calls[MOCK_FONT_INIT] - font_init_calls == APP_THEME_FONT_MAX);
     CHECK(s_calls[MOCK_THEME_LVGL_ATTACH] == theme_attach_calls + 1U);
+    CHECK(s_calls[MOCK_UI_CALL] == ui_calls + 1U);
+    CHECK(host_charging_initialized);
+    CHECK(host_task_switcher_initialized);
+    CHECK(host_control_center_initialized);
     CHECK(!s_order_error);
     CHECK(!s_contract_error);
     CHECK(!s_state_observation_error);
@@ -1959,25 +1979,30 @@ static void _test_semantic_image_resources(void)
     _check_clean_state();
 
     _mock_reset();
-    static const app_manager_image_resource_config_t duplicate_images[] =
-    {
-        {
-            .semantic_id = 0x1001U,
-            .asset_index = 0U,
-            .width = 2U,
-            .height = 2U,
-        },
-        {
-            .semantic_id = 0x1001U,
-            .asset_index = 0U,
-            .width = 2U,
-            .height = 2U,
-        },
-    };
+    app_manager_image_resource_config_t images[] = {image, image, image};
+    images[0].semantic_id = UINT32_MAX;
+    images[1].semantic_id = 1U;
     config = _make_config();
-    config.image_resources = duplicate_images;
-    config.image_resource_count =
-        sizeof(duplicate_images) / sizeof(duplicate_images[0]);
+    config.image_resources = images;
+    config.image_resource_count = sizeof(images) / sizeof(images[0]);
+    CHECK(app_manager_init(&config) == ESP_OK);
+
+    const lv_image_dsc_t *first = NULL;
+    const lv_image_dsc_t *middle = NULL;
+    const lv_image_dsc_t *last = NULL;
+    CHECK(app_manager_get_image(1U, &first) == ESP_OK);
+    CHECK(app_manager_get_image(image.semantic_id, &middle) == ESP_OK);
+    CHECK(app_manager_get_image(UINT32_MAX, &last) == ESP_OK);
+    CHECK(first != NULL && middle != NULL && last != NULL);
+    CHECK(first != middle && first != last && middle != last);
+    CHECK(app_manager_get_image(0x1000U, &descriptor) == ESP_ERR_NOT_FOUND);
+    CHECK(app_manager_get_image(image.semantic_id, &descriptor) == ESP_OK);
+    CHECK(descriptor == middle);
+    CHECK(app_manager_deinit() == ESP_OK);
+    _check_clean_state();
+
+    _mock_reset();
+    images[2].semantic_id = images[0].semantic_id;
     CHECK(app_manager_init(&config) == ESP_ERR_INVALID_ARG);
     _check_clean_state();
 }
@@ -2121,6 +2146,7 @@ static void _test_each_init_failure_rolls_back(void)
         {MOCK_ADAPTER_START, 1, "adapter start"},
         {MOCK_MAILBOX_INIT, 1, "mailbox"},
         {MOCK_REGISTRY_VALIDATE, 1, "registry"},
+        {MOCK_UI_CALL, 1, "ui call"},
         {MOCK_PRESENTATION_INIT, 1, "presentation"},
         {MOCK_LIFECYCLE_CONFIGURE, 1, "lifecycle config"},
         {MOCK_LIFECYCLE_INIT, 1, "lifecycle"},
@@ -2140,6 +2166,28 @@ static void _test_each_init_failure_rolls_back(void)
         _check_clean_state();
 
         _mock_clear_injection();
+        _init_then_deinit_successfully();
+    }
+}
+
+static void _test_service_init_failures_roll_back(void)
+{
+    esp_err_t *const init_results[] =
+    {
+        &host_charging_init_result,
+        &host_task_switcher_init_result,
+        &host_control_center_init_result,
+    };
+
+    for (size_t i = 0; i < sizeof(init_results) / sizeof(init_results[0]); i++)
+    {
+        _mock_reset();
+        app_manager_config_t config = _make_config();
+        *init_results[i] = ESP_ERR_NO_MEM;
+        CHECK(app_manager_init(&config) == ESP_ERR_NO_MEM);
+        _check_clean_state();
+
+        *init_results[i] = ESP_OK;
         _init_then_deinit_successfully();
     }
 }
@@ -2807,6 +2855,7 @@ int main(void)
 #endif
     _test_polling_touch_skips_gpio_disable();
     _test_each_init_failure_rolls_back();
+    _test_service_init_failures_roll_back();
     _test_all_cleanup_failures_are_retryable();
     _test_adapter_deinit_error_reconciles_ownership();
     _test_init_rollback_cleanup_failure_is_retryable();

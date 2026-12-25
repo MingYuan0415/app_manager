@@ -11,6 +11,8 @@ bool host_control_center_visible;
 char host_surface_order[8];
 unsigned host_surface_order_count;
 esp_err_t host_control_center_show_result;
+esp_err_t host_control_center_init_result;
+bool host_control_center_initialized;
 
 void host_surface_record(char tag)
 {
@@ -24,6 +26,11 @@ esp_err_t app_manager_control_center_init(void *display, void *touch)
 {
     (void)display;
     (void)touch;
+    if (host_control_center_init_result != ESP_OK)
+    {
+        return host_control_center_init_result;
+    }
+    host_control_center_initialized = true;
     return ESP_OK;
 }
 
@@ -35,6 +42,7 @@ void app_manager_control_center_set_ops(
 
 esp_err_t app_manager_control_center_deinit(void)
 {
+    host_control_center_initialized = false;
     return ESP_OK;
 }
 

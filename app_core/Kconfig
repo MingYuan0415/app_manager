@@ -58,10 +58,12 @@ config APP_MANAGER_CONTROL_TASK_STACK
 config APP_MANAGER_LVGL_PARTIAL_BUFFER_HEIGHT
     int "LVGL partial draw buffer height"
     range 1 448
-    default 33 if IDF_TARGET_ESP32S3
+    default 112 if IDF_TARGET_ESP32S3
     default 60
     help
         Number of RGB565 display rows in each non-TE LVGL draw buffer.
+        On the 448-row S3 panel the default divides a full frame into four
+        strips and uses 164864 bytes of PSRAM for both buffers.
         The display transport independently limits each SPI DMA submission.
 
 config APP_MANAGER_LVGL_WORKER_STACK_SIZE
