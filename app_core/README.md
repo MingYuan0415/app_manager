@@ -67,7 +67,7 @@ diagnostics API.
 
 ## Configuration and Dependencies
 
-- `idf_component.yml`: `idf: ">=5.0"`, `espressif/esp_lvgl_adapter: "0.7.3"`.
+- `idf_component.yml`: `idf: ">=5.0"`, `espressif/esp_lvgl_adapter: "0.8.0~1"`.
 - CMake: `REQUIRES app_theme bsp lvgl__lvgl esp_common`; `PRIV_REQUIRES espressif__esp_lvgl_adapter esp_lcd esp_driver_gpio mt_log nvs_flash nv_storage esp_timer freertos heap esp_mmap_assets`.
 - Product capacity and behavior are determined by the `CONFIG_APP_MANAGER_*`
   symbols in `Kconfig`; the assembly is provided by `main` through
