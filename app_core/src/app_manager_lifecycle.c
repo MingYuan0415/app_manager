@@ -606,6 +606,7 @@ static esp_err_t _lifecycle_unmount_page(app_manager_page_node_t *page,
     {
         _lifecycle_capture_scroll(page);
     }
+    page->back_control = NULL;
     esp_err_t result = _lifecycle_call_handler(page, APP_MANAGER_MSG_ONUNMOUNT);
     if (result == ESP_OK && delete_screen)
     {
@@ -1886,7 +1887,7 @@ static esp_err_t _lifecycle_run_app(
 }
 
 static esp_err_t _lifecycle_open_page(
-    const app_manager_nav_request_t *request,
+    const app_manager_nav_request_t *request, const char *page_id,
     app_manager_lifecycle_nav_complete_t completion, void *context)
 {
     esp_err_t result = ESP_OK;
@@ -1903,13 +1904,13 @@ static esp_err_t _lifecycle_open_page(
         target_app->descriptor :
         app_manager_builtin_find_by_id(request->app_id);
     if (app_manager_builtin_find_page(target_descriptor,
-                                      request->page_id) == NULL)
+                                      page_id) == NULL)
     {
         return ESP_ERR_NOT_FOUND;
     }
     if (target_app == NULL)
     {
-        result = _lifecycle_create_app(request->app_id, request->page_id,
+        result = _lifecycle_create_app(request->app_id, page_id,
                                        request, &target_app, &target_page);
         app_created = result == ESP_OK;
         if (result != ESP_OK)
@@ -1920,7 +1921,7 @@ static esp_err_t _lifecycle_open_page(
     else
     {
         target_page = app_manager_nav_model_find_page(target_app,
-            request->page_id);
+            page_id);
         if (target_page != NULL)
         {
             _lifecycle_update_intent(target_app, target_page, request);
@@ -1943,7 +1944,7 @@ static esp_err_t _lifecycle_open_page(
         {
             const app_manager_page_route_t *route =
                 app_manager_builtin_find_page(target_app->descriptor,
-                                              request->page_id);
+                                              page_id);
             if (route == NULL)
             {
                 return ESP_ERR_NOT_FOUND;
@@ -2330,6 +2331,30 @@ static bool _lifecycle_navigation_allowed(const app_manager_nav_request_t *reque
     }
 }
 
+static const char *_lifecycle_entry_page(const app_manager_nav_request_t *request)
+{
+    const bool run = request->operation == APP_MANAGER_NAV_OP_RUN;
+    const char *page_id = run ? NULL : request->page_id;
+    const app_manager_app_desc_t *app = app_manager_builtin_find_by_id(request->app_id);
+    if (app == NULL || (app->flags & APP_MANAGER_APP_FLAG_TRANSIENT_ROOT) == 0U ||
+            (!run && strcmp(page_id, app->root_page_id) != 0))
+    {
+        return page_id;
+    }
+    const app_manager_page_route_t *root = app_manager_builtin_find_page(app, app->root_page_id);
+    if (root == NULL || root->definition->resolve_entry == NULL)
+    {
+        return page_id;
+    }
+    const app_manager_app_node_t *resident = app_manager_nav_model_find_app(&s_model, app->id);
+    if (run && resident != NULL && (resident->current_page == NULL || resident->current_page->route != root))
+    {
+        return NULL;
+    }
+    const char *entry = root->definition->resolve_entry();
+    return entry != NULL ? entry : page_id;
+}
+
 esp_err_t app_manager_lifecycle_navigate(
     const app_manager_nav_request_t *request,
     app_manager_lifecycle_nav_complete_t completion, void *context)
@@ -2370,6 +2395,13 @@ esp_err_t app_manager_lifecycle_navigate(
     switch (request->operation)
     {
     case APP_MANAGER_NAV_OP_RUN:
+    case APP_MANAGER_NAV_OP_OPEN_PAGE:
+    {
+        const char *page_id = _lifecycle_entry_page(request);
+        result = page_id != NULL ? _lifecycle_open_page(request, page_id, completion, context) :
+                 _lifecycle_run_app(request, completion, context);
+        break;
+    }
     case APP_MANAGER_NAV_OP_START_EXCLUSIVE:
     case APP_MANAGER_NAV_OP_FINISH_EXCLUSIVE:
         result = _lifecycle_run_app(request, completion, context);
@@ -2377,9 +2409,6 @@ esp_err_t app_manager_lifecycle_navigate(
     case APP_MANAGER_NAV_OP_EXIT:
     case APP_MANAGER_NAV_OP_EXIT_SELF:
         result = _lifecycle_exit_app(request, completion, context);
-        break;
-    case APP_MANAGER_NAV_OP_OPEN_PAGE:
-        result = _lifecycle_open_page(request, completion, context);
         break;
     case APP_MANAGER_NAV_OP_BACK:
         result = _lifecycle_back(request, completion, context);
@@ -3109,6 +3138,32 @@ lv_obj_t *app_manager_this_page_screen(void)
     return s_handler_page != NULL &&
            (s_handler_message == APP_MANAGER_MSG_ONMOUNT ||
             s_handler_page->mounted) ? s_handler_page->screen : NULL;
+}
+
+void app_manager_this_page_bind_back(lv_obj_t *button)
+{
+    app_manager_page_node_t *page = s_handler_page;
+    if (page == NULL || s_handler_message != APP_MANAGER_MSG_ONMOUNT || button == NULL)
+    {
+        return;
+    }
+    page->back_control = button;
+    lv_obj_set_hidden(button, !page->app->exclusive && app_manager_back_gesture_is_enabled());
+}
+
+void app_manager_lifecycle_refresh_back_control(void)
+{
+    app_manager_app_node_t *app = s_model.active_app;
+    app_manager_page_node_t *page = app != NULL ? app->current_page : NULL;
+    if (page == NULL || page->back_control == NULL || !page->active)
+    {
+        return;
+    }
+    const char *source = NULL;
+    const bool fallback = app->exclusive || !app_manager_back_gesture_is_enabled();
+    const bool visible = fallback &&
+                         app_manager_lifecycle_back_target(&source) != APP_MANAGER_LIFECYCLE_BACK_TARGET_NONE;
+    lv_obj_set_hidden(page->back_control, !visible);
 }
 
 const app_manager_typed_blob_t *app_manager_this_page_arguments(void)

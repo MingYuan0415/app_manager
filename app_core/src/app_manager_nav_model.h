@@ -38,6 +38,7 @@ struct app_manager_page_node
     app_manager_typed_blob_t arguments;
     bool has_arguments;
     lv_obj_t *screen;
+    lv_obj_t *back_control;
     uint8_t scroll_count;
     app_manager_scroll_entry_t scroll[APP_MANAGER_SCROLL_OWNER_MAX];
     app_manager_page_node_t *previous;

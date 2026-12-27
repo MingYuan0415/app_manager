@@ -549,15 +549,21 @@ animation the policy value may still be `true` while effective capture is
 `false`; before initialization and after deinit the getter returns `false`. The
 setter returns `ESP_OK` when the policy is already applied or saved for the next
 Screen resume, otherwise it returns an admission or UI dispatcher error.
+A Page calls `app_manager_this_page_bind_back()` during `ONMOUNT` for the
+lifetime of the mounted page. The framework shows that control only when a
+back target exists and either the global switch is off or the App runs an
+exclusive flow.
 Business pages must not access or rearrange the Sys Layer gesture diagnostic
 markers directly.
 
 ### 7.3 Control Center
 
-The control center belongs to the LVGL Sys Layer, not an App or Page. A pull
-of at least 48 px from the invisible 52 px top band opens it on a stable page.
-The band reserves 76 px at each corner for page controls. Tapping a top or side
-margin, edge-back, navigation and a single HOME click close the surface.
+The control center runs on the LVGL Sys Layer. The pointer read callback
+tracks presses in the top 24 px, leaving 76 px at each corner for page
+controls. Taps reach the page. A predominantly downward drag claims the
+gesture after 8 px and opens the sheet on release at 48 px or more.
+Tap the top or side margin, swipe back from an edge, press HOME with its
+default binding or navigate to another page to dismiss the sheet.
 
 The opaque sheet moves vertically over 140 ms without dimming the underlying
 page. A full-screen shield blocks child input until the transition settles.
@@ -568,12 +574,14 @@ controls after the adapter is ready to resolve images.
 
 The header shows the time on the left and the date on the right. When time
 is unavailable it displays "控制中心" and "时间未同步". Ongoing activities
-come first. The brightness and volume rows show read-only percentages.
-Wi-Fi and Bluetooth tiles show
+come first. The paired brightness and volume rows show read-only percentages
+and open the corresponding editor. Wi-Fi and Bluetooth tiles are paired, show
 their state and open the corresponding Settings page with
 `APP_MANAGER_NAV_OP_OPEN_PAGE`. A connected SSID can be abbreviated.
 Unavailable radios and a changing Bluetooth policy disable their tiles.
 Mute, screen off and supported standby each open a separate confirmation.
+The brightness and volume editors and mute show "完成", while screen off and
+standby confirmations show "取消".
 
 `app_manager_level_editor_open_async()` submits a request for one level.
 The editor covers the source, either an App or the mounted control center.
@@ -603,7 +611,8 @@ The following rules apply to both levels.
   both audio entries.
 
 The panel scrolls vertically when App cards are mounted. The fixed 52 px
-bottom handle shows a direction glyph when there are cards. A tap returns
+bottom handle shows a direction glyph only when the content overflows, with
+cards present. A tap returns
 a scrolled panel to its top, or dismisses a panel already at the top.
 Dragging the handle upward by 48 px closes the surface. A shorter drag
 rebounds. A new upward swipe at the end of the page also closes it.
@@ -666,14 +675,9 @@ corresponding actions unsupported and hidden as selectable values in the
 Settings picker. The callbacks run on the app-control worker and must not
 block; volume persistence stays owned by `audio_service`.
 
-Gating and ownership follow the task switcher: the capture band remains
-clickable while a system surface is above it, and the press-time readiness
-check rejects a pull while the task switcher is visible, a transition runs, or
-the Screen is not active. The band is therefore not hidden by a cached
-"switcher visible" flag; navigation begin hides the surface synchronously
-(cancelling the transition); screen suspend pauses the Page first and then
-cancels the animation and hides the surface; deinit cancels the animation first
-and then releases the surface and the capture band.
+The pull gesture requires an active screen and a stable page. Exclusive
+flows, modal sheets, the power menu, recent tasks and open detail views
+take priority. Screen suspend pauses the Page before dismissing the sheet.
 
 Runtime switch and public API:
 
@@ -768,7 +772,10 @@ another explicit navigation operation.
 
 - on a cold start, create the root Page followed by the target Page if distinct.
   An App with `APP_MANAGER_APP_FLAG_TRANSIENT_ROOT` creates only the requested
-  Page. A cold `RUN` or an explicit request for the root still opens the root.
+  Page. Its optional root callback `resolve_entry` reads the current snapshot
+  before mounting. It runs for a cold `RUN`, a `RUN` on the resident root
+  and an explicit `OPEN_PAGE` for the root. It returns a static Page ID
+  or `NULL` to open the root. A `RUN` on a resident non-root Page resumes it.
 - if the App is in the background, bring it to the foreground;
 - if the Page already exists, update the intent and perform a back-to;
 - if the Page does not exist, create it and push it onto the target App page
@@ -958,9 +965,9 @@ App keeps running and receives no PAUSE/UNMOUNT, and touch is fully taken over
 by the switcher — the full-screen root stays CLICKABLE, and no touch reaches
 the covered page. Opening copies the MRU task list (including the current task
 and `cleanup_pending` state) through
-`app_manager_lifecycle_recent_tasks_call()` and shows it immediately. The header
-and memory footer stay fixed. The list alone scrolls, and only if the measured
-rows overflow. Names wrap in HEAD, switching to BODY with tighter spacing for
+`app_manager_lifecycle_recent_tasks_call()` and shows it immediately. The
+heading and task list scroll together, followed by RAM and PSRAM usage.
+Names wrap in HEAD, switching to BODY with tighter spacing for
 four or more tasks. Each row shows a 52 px icon, a SMALL status (`"前台运行"`,
 `"后台运行"` or `"清理待重试"`) and an independent 52 px close button. The current
 row has an accent tint and border. An empty list offers `"全部应用"` when the
@@ -968,14 +975,15 @@ app directory is registered.
 
 - Tapping a background row restores it via `RUN`. Ordinary navigation hides the
   switcher before execution. A failed switch reopens it with `"切换失败"`.
-  The back button, current row, backdrop, HOME and edge back dismiss the
-  switcher. Direct dismissal leaves the control-center capture band ready.
+  The "完成" button, current row, backdrop, HOME and edge back dismiss the
+  switcher. Direct dismissal leaves the control-center pull zone ready.
 - A drag beyond 10 px suppresses the tap. A horizontal left swipe of at least
   64 px on the row previews `"松开关闭"`; sliding back cancels it. Releasing
   there or tapping the close button submits `EXIT` with `keep_switcher_alive`.
   The list rebuilds at its previous offset, showing `"关闭失败"` on failure.
-- The header uses Back and trash icons. Tapping the trash icon shows the
-  affected count, `"取消"` and `"确认清除"` for three seconds.
+- The header shows the title and a "完成" button, with a trash icon. Tapping
+  the trash icon changes the header to the affected count, `"取消"` and
+  `"确认清除"` for three seconds.
   Any other tap cancels confirmation. `CLEAR_ALL` switches to Home and stops
   eligible tasks within one gateway command. Success dismisses the switcher;
   failure shows `"清除失败"` with the remaining tasks.
@@ -1393,9 +1401,9 @@ retraction.
 
 The control center navigation system command
 (`APP_MANAGER_NAV_SYSTEM_CONTROL_CENTER_SHOW`) is covered by a stub in the
-app-core host suite; the Sys Layer surface and the top capture band are compiled
-as real modules in the cross-layer suite, and `sim.control_center` provides
-deterministic open/close and visibility queries.
+app-core host suite. The Sys Layer surface and pointer read callback pull path
+are compiled as real modules in the cross-layer suite, and `sim.control_center`
+provides deterministic open/close and visibility queries.
 
 The pre-commit checklist follows the root repository `AGENTS.md` and
 `doc/code-style.md` §8.2; this section adds no separate gate. C/C++ files run

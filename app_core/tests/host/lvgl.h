@@ -5,6 +5,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+typedef struct lv_point_t lv_point_t;
 /** @brief Opaque fake LVGL object. */
 typedef struct _lv_obj_t lv_obj_t;
 /** @brief Opaque fake LVGL font. */
@@ -24,6 +25,8 @@ typedef int32_t lv_anim_enable_t;
 
 #define LV_ANIM_OFF 0
 
+/** @brief Set the visibility of a bound page control. */
+void lv_obj_set_hidden(lv_obj_t *obj, bool hidden);
 /** @brief Return the number of children of a fake object. */
 uint32_t lv_obj_get_child_count(const lv_obj_t *obj);
 /** @brief Return one child of a fake object. */

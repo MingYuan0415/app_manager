@@ -67,6 +67,9 @@ esp_err_t app_manager_lifecycle_navigate(
  */
 const char *app_manager_lifecycle_callback_app_id(void);
 
+/** @brief Update the active page's fallback after a policy or stack change. */
+void app_manager_lifecycle_refresh_back_control(void);
+
 /**
  * @brief Query the stable destination for a framework back gesture.
  * @param source_app_id receives the current App ID, or NULL when unavailable.

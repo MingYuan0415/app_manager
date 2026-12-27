@@ -3,7 +3,9 @@
 # app_theme
 
 `app_theme` supplies seven semantic font roles and the Warm Dark palette to
-system surfaces and Apps on both AMOLED and IPS displays.
+system surfaces, standard shared components and the LVGL fallback on both
+AMOLED and IPS displays. Independent App views may define app-local colors,
+backgrounds and artwork.
 
 See the parent [../README.md](../README.md) for the full design; this file only
 summarizes this module's own public API.

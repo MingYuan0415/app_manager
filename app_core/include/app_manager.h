@@ -183,8 +183,8 @@ bool app_manager_back_gesture_is_enabled(void);
  */
 esp_err_t app_manager_level_editor_open_async(app_manager_level_t level);
 
-/** @brief Height in pixels reserved for the control-center pull gesture. */
-#define APP_MANAGER_CONTROL_CENTER_BAND_HEIGHT 52
+/** @brief Height of the top-center pull start zone. Taps pass through to the page. */
+#define APP_MANAGER_CONTROL_CENTER_BAND_HEIGHT 24
 
 /**
  * @brief Open or close the system control-center surface.
@@ -256,6 +256,14 @@ void     *app_manager_this_page_userdata(void);
  * @return Page screen while mounted, or NULL outside a mounted lifecycle.
  */
 lv_obj_t *app_manager_this_page_screen(void);
+
+/**
+ * @brief Bind the page's optional back button during mount.
+ * @param button Page-owned control that lives until unmount.
+ * @note The manager exposes this control when edge back is disabled or
+ *       during exclusive setup. It owns only the button's visibility.
+ */
+void app_manager_this_page_bind_back(lv_obj_t *button);
 /**
  * @brief Return the latest copied navigation arguments for the callback page.
  * @return Immutable typed blob, or NULL when no arguments were supplied.

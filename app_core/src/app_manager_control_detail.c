@@ -563,8 +563,6 @@ static void _detail_build_level(int32_t width, int32_t height)
     const int32_t edge = app_manager_back_gesture_edge_width();
     const int32_t inset = edge > 20 ? edge + 4 : 24;
     const int32_t pad_width = width - 2 * inset;
-    const uint32_t accent = s_detail.task == APP_CONTROL_DETAIL_VOLUME ?
-                            APP_THEME_COLOR_AZURE : APP_THEME_COLOR_AMBER;
     s_detail.value = _detail_label(s_detail.root, "--", APP_THEME_FONT_DISPLAY, APP_THEME_COLOR_INK);
     lv_obj_align(s_detail.value, LV_ALIGN_TOP_MID, 0, LV_PCT(15));
     lv_obj_t *pad = _detail_button(s_detail.root, pad_width, height * 43 / 100);
@@ -581,7 +579,7 @@ static void _detail_build_level(int32_t width, int32_t height)
     lv_obj_set_press_lock(pad, true);
     lv_obj_set_scroll_chain(pad, false);
     lv_obj_set_gesture_bubble(pad, false);
-    lv_obj_set_style_border_color(pad, lv_color_hex(accent), LV_STATE_PRESSED);
+    lv_obj_set_style_border_color(pad, lv_color_hex(APP_THEME_COLOR_AZURE), LV_STATE_PRESSED);
     lv_obj_set_style_border_width(pad, 2, LV_STATE_PRESSED);
     lv_obj_add_event_cb(pad, _detail_drag, LV_EVENT_ALL, NULL);
     s_detail.mode = _detail_label(pad, "左右滑动", APP_THEME_FONT_HEAD, APP_THEME_COLOR_INK);
@@ -591,7 +589,7 @@ static void _detail_build_level(int32_t width, int32_t height)
         lv_obj_t *arrow = lv_label_create(pad);
         lv_label_set_text(arrow, i == 0 ? LV_SYMBOL_LEFT : LV_SYMBOL_RIGHT);
         lv_obj_set_style_text_font(arrow, LV_FONT_DEFAULT, 0);
-        lv_obj_set_style_text_color(arrow, lv_color_hex(accent), 0);
+        lv_obj_set_style_text_color(arrow, lv_color_hex(APP_THEME_COLOR_AZURE), 0);
         lv_obj_set_clickable(arrow, false);
         lv_obj_align(arrow, i == 0 ? LV_ALIGN_LEFT_MID : LV_ALIGN_RIGHT_MID, i == 0 ? 24 : -24, -24);
     }
@@ -605,7 +603,7 @@ static void _detail_build_level(int32_t width, int32_t height)
     lv_obj_align(bar, LV_ALIGN_CENTER, 0, 28);
     lv_bar_set_range(bar, 0, 100);
     lv_obj_set_style_bg_color(bar, lv_color_hex(APP_THEME_COLOR_TRACK), 0);
-    lv_obj_set_style_bg_color(bar, lv_color_hex(accent), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(bar, lv_color_hex(APP_THEME_COLOR_AZURE), LV_PART_INDICATOR);
     lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
     lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, LV_PART_INDICATOR);
     lv_obj_set_style_radius(bar, LV_RADIUS_CIRCLE, 0);
@@ -664,22 +662,19 @@ esp_err_t app_manager_control_detail_show(lv_obj_t *parent,
     lv_obj_set_clickable(root, true);
     lv_obj_set_style_bg_opa(root, LV_OPA_COVER, 0);
     lv_obj_set_style_bg_color(root, lv_color_hex(APP_THEME_COLOR_VOID), 0);
-    lv_obj_t *back = _detail_button(root, 52, 52);
-    lv_obj_set_pos(back, 16, 8);
-    lv_obj_set_style_radius(back, LV_RADIUS_CIRCLE, 0);
+    const bool level = task == APP_CONTROL_DETAIL_VOLUME || task == APP_CONTROL_DETAIL_BRIGHTNESS;
+    lv_obj_t *title = _detail_label(root, titles[task], APP_THEME_FONT_HEAD, APP_THEME_COLOR_INK);
+    lv_obj_align(title, LV_ALIGN_TOP_LEFT, 20, 15);
+    lv_obj_t *back = _detail_button(root, 76, 52);
+    lv_obj_align(back, LV_ALIGN_TOP_RIGHT, -16, 8);
     lv_obj_set_press_lock(back, false);
     lv_obj_add_event_cb(back, _detail_back, LV_EVENT_CLICKED, NULL);
-    lv_obj_t *icon = app_manager_control_icon(back, APP_MANAGER_IMAGE_UI_BACK, 28, LV_SYMBOL_LEFT);
-    if (icon != NULL)
-    {
-        lv_obj_set_style_text_color(icon, lv_color_hex(APP_THEME_COLOR_INK), 0);
-        lv_obj_center(icon);
-    }
-    lv_obj_t *title = _detail_label(root, titles[task], APP_THEME_FONT_HEAD, APP_THEME_COLOR_INK_SOFT);
-    lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 15);
+    const bool immediate = level || task == APP_CONTROL_DETAIL_MUTE;
+    lv_obj_center(_detail_label(back, immediate ? "完成" : "取消",
+                                APP_THEME_FONT_BODY, APP_THEME_COLOR_AZURE));
     s_detail.hint = _detail_label(root, "", APP_THEME_FONT_SMALL, APP_THEME_COLOR_INK_SOFT);
     lv_obj_align(s_detail.hint, LV_ALIGN_BOTTOM_MID, 0, 0 - (height * 7 / 100 - 12));
-    if (task == APP_CONTROL_DETAIL_VOLUME || task == APP_CONTROL_DETAIL_BRIGHTNESS)
+    if (level)
     {
         _detail_build_level(width, height);
     }

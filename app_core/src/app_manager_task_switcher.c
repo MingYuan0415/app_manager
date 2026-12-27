@@ -20,7 +20,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#define TS_HEADER_HEIGHT      68
+#define TS_HEADER_HEIGHT      56
 #define TS_FOOTER_HEIGHT      64
 #define TS_MARGIN             16
 #define TS_GAP                8
@@ -67,8 +67,7 @@ typedef struct task_switcher
 {
     switcher_state_t state;
     lv_obj_t *root;
-    lv_obj_t *back;
-    lv_obj_t *back_icon;
+    lv_obj_t *viewport;
     lv_obj_t *back_label;
     lv_obj_t *title;
     lv_obj_t *count;
@@ -228,13 +227,8 @@ static void _switcher_update_memory(lv_timer_t *timer)
 
 static void _switcher_build_header(void)
 {
-    lv_obj_t *header = _switcher_box(s_switcher.root, TS_HEADER_HEIGHT, LV_FLEX_FLOW_ROW);
-    lv_obj_set_style_pad_hor(header, TS_MARGIN, 0);
+    lv_obj_t *header = _switcher_box(s_switcher.viewport, TS_HEADER_HEIGHT, LV_FLEX_FLOW_ROW);
     lv_obj_set_style_pad_column(header, TS_GAP, 0);
-    s_switcher.back = _switcher_button(header, TS_BUTTON_SIZE, NULL);
-    s_switcher.back_label = _switcher_label(s_switcher.back, LV_SIZE_CONTENT,
-                                            app_manager_get_font(APP_THEME_FONT_SMALL), APP_THEME_COLOR_INK, "取消");
-    lv_obj_center(s_switcher.back_label);
     s_switcher.title = _switcher_label(header, LV_SIZE_CONTENT, app_manager_get_font(APP_THEME_FONT_HEAD),
                                        APP_THEME_COLOR_INK, "最近任务");
     s_switcher.count = _switcher_label(header, 0, app_manager_get_font(APP_THEME_FONT_SMALL),
@@ -244,25 +238,31 @@ static void _switcher_build_header(void)
     s_switcher.clear_label = _switcher_label(s_switcher.clear, LV_SIZE_CONTENT,
         app_manager_get_font(APP_THEME_FONT_SMALL), APP_THEME_COLOR_CORAL, "确认清除");
     lv_obj_center(s_switcher.clear_label);
-    s_switcher.back_icon = app_manager_control_icon(s_switcher.back,
-        APP_MANAGER_IMAGE_UI_BACK, 28, LV_SYMBOL_LEFT);
-    lv_obj_center(s_switcher.back_icon);
     s_switcher.clear_icon = app_manager_control_icon(s_switcher.clear,
         APP_MANAGER_IMAGE_UI_TRASH, 28, LV_SYMBOL_TRASH);
     lv_obj_center(s_switcher.clear_icon);
+    lv_obj_t *done = _switcher_button(header, 68, NULL);
+    s_switcher.back_label = _switcher_label(done, LV_SIZE_CONTENT, app_manager_get_font(APP_THEME_FONT_SMALL),
+                                            APP_THEME_COLOR_AZURE, "完成");
+    lv_obj_center(s_switcher.back_label);
 }
 
 static void _switcher_header(bool confirm)
 {
-    lv_obj_set_width(s_switcher.back, confirm ? 68 : TS_BUTTON_SIZE);
-    lv_obj_set_hidden(s_switcher.back_icon, confirm);
-    lv_obj_set_hidden(s_switcher.back_label, !confirm);
+    lv_label_set_text(s_switcher.back_label, confirm ? "取消" : "完成");
     lv_obj_set_hidden(s_switcher.clear_icon, confirm);
     lv_obj_set_hidden(s_switcher.clear_label, !confirm);
     lv_obj_set_hidden(s_switcher.title, confirm);
     lv_obj_set_style_text_align(s_switcher.count, confirm ? LV_TEXT_ALIGN_CENTER : LV_TEXT_ALIGN_LEFT, 0);
-    lv_label_set_text_fmt(s_switcher.count, confirm ? "%u 个任务" : "%u", (unsigned)s_switcher.task_count);
-    lv_obj_set_hidden(s_switcher.count, s_switcher.task_count == 0U);
+    if (s_switcher.task_count == 0U)
+    {
+        lv_label_set_text(s_switcher.count, "");
+    }
+    else
+    {
+        lv_label_set_text_fmt(s_switcher.count, confirm ? "%u 个任务" : "%u",
+                              (unsigned)s_switcher.task_count);
+    }
     lv_obj_set_hidden(s_switcher.clear, s_switcher.task_count == 0U);
     lv_obj_set_width(s_switcher.clear, confirm ? 104 : TS_BUTTON_SIZE);
     _switcher_fill(s_switcher.clear, confirm ? APP_THEME_COLOR_CORAL_TINT : APP_THEME_COLOR_PLUME);
@@ -323,15 +323,13 @@ static void _switcher_add_row(size_t index, bool compact)
     lv_obj_set_height(button, LV_SIZE_CONTENT);
     lv_obj_set_style_radius(button, 20, 0);
     lv_obj_set_style_pad_hor(button, 12, 0);
-    lv_obj_set_style_pad_ver(button, compact ? TS_GAP : TS_MARGIN, 0);
+    lv_obj_set_style_pad_ver(button, compact ? TS_GAP : 12, 0);
     lv_obj_set_style_pad_column(button, 12, 0);
     lv_obj_set_flex_flow(button, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(button, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     if (task->active)
     {
         _switcher_fill(button, APP_THEME_COLOR_AZURE_TINT);
-        lv_obj_set_style_border_width(button, 1, 0);
-        lv_obj_set_style_border_color(button, lv_color_hex(APP_THEME_COLOR_AZURE), 0);
     }
     _switcher_icon(button, task->icon_id);
     lv_obj_t *text = _switcher_box(button, LV_SIZE_CONTENT, LV_FLEX_FLOW_COLUMN);
@@ -395,6 +393,7 @@ static void _switcher_rebuild(int32_t scroll)
     lv_label_set_text(s_switcher.title, "最近任务");
     _switcher_header(false);
     lv_obj_t *list = s_switcher.list;
+    lv_obj_set_flex_grow(list, s_switcher.task_count == 0 ? 1 : 0);
     if (s_switcher.task_count == 0)
     {
         _switcher_empty();
@@ -410,11 +409,12 @@ static void _switcher_rebuild(int32_t scroll)
         }
     }
     _switcher_update_memory(NULL);
-    lv_obj_update_layout(list);
-    lv_obj_scroll_to_y(list, scroll, LV_ANIM_OFF);
-    const bool overflow = lv_obj_get_scroll_y(list) + lv_obj_get_scroll_bottom(list) > 0;
-    lv_obj_set_scroll_dir(list, overflow ? LV_DIR_VER : LV_DIR_NONE);
-    lv_obj_set_scrollable(list, overflow);
+    lv_obj_t *viewport = s_switcher.viewport;
+    lv_obj_update_layout(viewport);
+    lv_obj_scroll_to_y(viewport, scroll, LV_ANIM_OFF);
+    const bool overflow = lv_obj_get_scroll_y(viewport) + lv_obj_get_scroll_bottom(viewport) > 0;
+    lv_obj_set_scroll_dir(viewport, overflow ? LV_DIR_VER : LV_DIR_NONE);
+    lv_obj_set_scrollable(viewport, overflow);
 }
 
 static void _switcher_hide(void)
@@ -475,7 +475,7 @@ static void _switcher_exit_complete(esp_err_t result, void *context)
     {
         return;
     }
-    _switcher_rebuild(lv_obj_get_scroll_y(s_switcher.list));
+    _switcher_rebuild(lv_obj_get_scroll_y(s_switcher.viewport));
     if (result != ESP_OK)
     {
         _switcher_error(context, "关闭失败");
@@ -490,7 +490,7 @@ void app_manager_task_switcher_clear_all_finished(esp_err_t result)
     }
     else if (s_switcher.state == TS_CLEARING)
     {
-        _switcher_rebuild(lv_obj_get_scroll_y(s_switcher.list));
+        _switcher_rebuild(lv_obj_get_scroll_y(s_switcher.viewport));
         _switcher_error(NULL, "清除失败");
     }
 }
@@ -673,25 +673,26 @@ static void _switcher_build_surface(void)
     lv_obj_set_flex_flow(root, LV_FLEX_FLOW_COLUMN);
     _switcher_fill(root, APP_THEME_COLOR_VOID);
     lv_obj_add_event_cb(root, _switcher_event, LV_EVENT_ALL, NULL);
+
+    lv_obj_t *viewport = _switcher_box(root, 0, LV_FLEX_FLOW_COLUMN);
+    s_switcher.viewport = viewport;
+    lv_obj_set_flex_grow(viewport, 1);
+    lv_obj_set_style_pad_hor(viewport, TS_MARGIN, 0);
+    lv_obj_set_style_pad_ver(viewport, TS_GAP, 0);
+    lv_obj_set_clickable(viewport, true);
+    lv_obj_set_scroll_elastic(viewport, false);
+    lv_obj_set_scroll_momentum(viewport, false);
+    lv_obj_set_scrollbar_mode(viewport, LV_SCROLLBAR_MODE_AUTO);
+    lv_obj_set_style_bg_color(viewport, lv_color_hex(APP_THEME_COLOR_INK_FAINT), LV_PART_SCROLLBAR);
+    lv_obj_set_style_bg_opa(viewport, LV_OPA_COVER, LV_PART_SCROLLBAR);
+    lv_obj_set_style_width(viewport, 4, LV_PART_SCROLLBAR);
+    lv_obj_set_style_pad_right(viewport, 4, LV_PART_SCROLLBAR);
+    lv_obj_add_event_cb(viewport, _switcher_event, LV_EVENT_ALL, NULL);
+
+    lv_obj_set_style_pad_row(viewport, TS_GAP, 0);
     _switcher_build_header();
-
-    lv_obj_t *list = _switcher_box(root, 0, LV_FLEX_FLOW_COLUMN);
-    s_switcher.list = list;
-    lv_obj_set_flex_grow(list, 1);
-    lv_obj_set_style_pad_hor(list, TS_MARGIN, 0);
-    lv_obj_set_style_pad_ver(list, 4, 0);
-    lv_obj_set_clickable(list, true);
-    lv_obj_set_scroll_elastic(list, false);
-    lv_obj_set_scroll_momentum(list, false);
-    lv_obj_set_scrollbar_mode(list, LV_SCROLLBAR_MODE_AUTO);
-    lv_obj_set_style_bg_color(list, lv_color_hex(APP_THEME_COLOR_INK_FAINT), LV_PART_SCROLLBAR);
-    lv_obj_set_style_bg_opa(list, LV_OPA_COVER, LV_PART_SCROLLBAR);
-    lv_obj_set_style_width(list, 4, LV_PART_SCROLLBAR);
-    lv_obj_set_style_pad_right(list, 4, LV_PART_SCROLLBAR);
-    lv_obj_add_event_cb(list, _switcher_event, LV_EVENT_ALL, NULL);
-
-    lv_obj_t *footer = _switcher_box(root, TS_FOOTER_HEIGHT, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_hor(footer, TS_MARGIN, 0);
+    s_switcher.list = _switcher_box(viewport, LV_SIZE_CONTENT, LV_FLEX_FLOW_COLUMN);
+    lv_obj_t *footer = _switcher_box(viewport, TS_FOOTER_HEIGHT, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_bottom(footer, 8, 0);
     lv_obj_set_flex_align(footer, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     _switcher_meter(footer, &s_switcher.ram, "RAM");

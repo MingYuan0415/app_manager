@@ -1,5 +1,5 @@
 /**
- * @brief Warm Dark semantic colours shared by system surfaces and Apps.
+ * @brief Warm Dark defaults for system surfaces and unstyled widgets.
  *
  * Keep the established macro names for source compatibility. The canvas and
  * scrim are black. Elevation uses warm tonal steps, while filled controls

@@ -782,6 +782,10 @@ static void _back_gesture_move(const lv_point_t *point)
 
 static void _back_gesture_touch_sample(bool pressed, const lv_point_t *point)
 {
+    if (!s_gesture.ignore_until_release && (pressed || s_gesture.touch_pressed))
+    {
+        app_manager_control_center_pull_sample(!s_gesture.touch_pressed, pressed, point);
+    }
     /* LVGL still clicks a wide button after a drag within its bounds. The
      * read callback sees every sample, including slow drags and reversals
      * that cannot be detected from the release position alone. */
@@ -1158,6 +1162,7 @@ void app_manager_back_gesture_navigation_begin(void)
 
 void app_manager_back_gesture_navigation_settled(void)
 {
+    app_manager_lifecycle_refresh_back_control();
     _back_gesture_refresh();
 }
 
@@ -1173,6 +1178,7 @@ void app_manager_back_gesture_screen_suspend(void)
 
 void app_manager_back_gesture_screen_resume(void)
 {
+    app_manager_lifecycle_refresh_back_control();
     /* Touch disable may happen before a release sample is delivered. Drop the
      * synthetic held state so the first press after resume is evaluated as a
      * fresh gesture instead of being treated as the old one. */
@@ -1192,6 +1198,7 @@ static esp_err_t _back_gesture_set_enabled_on_ui(void *context)
 
     const bool enabled = *(const bool *)context;
     atomic_store_explicit(&s_policy_enabled, enabled, memory_order_release);
+    app_manager_lifecycle_refresh_back_control();
     if (!enabled)
     {
         _back_gesture_cancel_pointer(true);

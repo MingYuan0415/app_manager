@@ -27,20 +27,18 @@
 #include <stdint.h>
 #include <string.h>
 
-/* A 52 px page control plus margin on either side. Keep in sync with the page
- * header/action controls in layers/apps/common/src/app_ui.c. */
+/* Keep both corners available for app controls and lock direction before
+ * LVGL scrolls the pressed object. */
 #define CC_BAND_CONTROL_RESERVE_PX 76
 #define CC_BAND_TRIGGER_PX   48
+#define CC_PULL_SLOP_PX      8
 #define CC_CONTENT_INSET     8
 #define CC_DISMISS_STRIP_H   52
-#define CC_HEADER_HEIGHT     52
+#define CC_HEADER_HEIGHT     44
 #define CC_ROW_GAP           8
-#define CC_LEVEL_ROW_HEIGHT  64
+#define CC_LEVEL_ROW_HEIGHT  84
 #define CC_TILE_HEIGHT       76
 #define CC_ACTION_HEIGHT     56
-#define CC_CONTROL_HEIGHT    (CC_HEADER_HEIGHT + CC_TILE_HEIGHT + 2 * CC_LEVEL_ROW_HEIGHT + \
-                              CC_ACTION_HEIGHT + 4 * CC_ROW_GAP)
-#define CC_VALUE_LABEL_W     80
 #define CC_POLL_MS           1000U
 #define CC_CARD_MOUNT_RETRY_LIMIT 3U
 #define CC_CARD_SLOT_MAX     APP_MANAGER_CONTROL_CENTER_CARD_MAX
@@ -63,8 +61,8 @@ typedef enum
 typedef enum
 {
     CC_BAND_IDLE = 0,
-    CC_BAND_TRACKING,
-    CC_BAND_ARMED
+    CC_BAND_PENDING,
+    CC_BAND_CLAIMED
 } cc_band_state_t;
 
 typedef struct cc_radio
@@ -102,14 +100,15 @@ typedef struct app_manager_control_center
     bool policy_enabled;
     int32_t width;
     int32_t height;
-    int32_t press_y;
+    lv_point_t pull_start;
     cc_band_state_t band_state;
     lv_indev_t *touch;
     app_manager_control_center_ops_t ops;
-    lv_obj_t *band;
     lv_obj_t *root;
     lv_obj_t *sheet;
     lv_obj_t *panel;
+    lv_obj_t *levels;
+    lv_obj_t *radios;
     lv_obj_t *activity_label;
     lv_obj_t *card_section;
     lv_obj_t *cards;
@@ -150,7 +149,6 @@ static atomic_bool s_preinit_policy_enabled;
     extern void host_lv_set_object_identity(lv_obj_t *object, const char *identity);
 #endif
 
-static void _cc_refresh_band(void);
 static void _cc_refresh_values(void);
 static void _cc_sync_cards(void);
 static void _cc_clear_cards(void);
@@ -317,11 +315,11 @@ static void _cc_finish_close(void)
     _cc_anim_apply(CC_ANIM_PROGRESS_MAX);
     _cc_set_state(CC_STATE_HIDDEN);
     _cc_idle_poll();
-    _cc_refresh_band();
 }
 
 static void _cc_reset_gesture(void)
 {
+    s_cc.band_state = CC_BAND_IDLE;
     s_cc.page_pressed = false;
     s_cc.page_started_at_bottom = false;
     s_cc.strip_dragging = false;
@@ -367,7 +365,6 @@ static void _cc_close_animated(void)
     }
     _cc_anim_stop();
     _cc_set_state(CC_STATE_LEAVING);
-    _cc_refresh_band();
     _cc_anim_start(s_cc.progress, 0, lv_anim_path_ease_in,
                    _cc_close_completed);
 }
@@ -440,12 +437,13 @@ static void _cc_touch_event(lv_event_t *event)
 
 static void _cc_activity_text(void)
 {
-    lv_obj_set_hidden(s_cc.activity_label, s_cc.mounted_card_count == 0U);
-    lv_label_set_text(s_cc.activity_label, lv_obj_get_scroll_y(s_cc.panel) > 0 ?
-                      LV_SYMBOL_UP : LV_SYMBOL_DOWN);
+    const bool scrolled = lv_obj_get_scroll_y(s_cc.panel) > 0;
+    const bool fits = !scrolled && lv_obj_get_scroll_bottom(s_cc.panel) <= 0;
+    lv_obj_set_hidden(s_cc.activity_label, s_cc.mounted_card_count == 0U || fits);
+    lv_label_set_text(s_cc.activity_label, scrolled ? LV_SYMBOL_UP : LV_SYMBOL_DOWN);
 }
 
-static void _cc_scroll_end(lv_event_t *event)
+static void _cc_update_scroll_hint(lv_event_t *event)
 {
     (void)event;
     _cc_activity_text();
@@ -548,13 +546,11 @@ static esp_err_t _cc_open_detail(app_control_detail_t task)
     if (result == ESP_OK)
     {
         _cc_reset_gesture();
-        s_cc.band_state = CC_BAND_IDLE;
         if (s_cc.sheet != NULL)
         {
             lv_obj_set_hidden(s_cc.sheet, true);
         }
         lv_obj_set_hidden(s_cc.root, false);
-        _cc_refresh_band();
     }
     return result;
 }
@@ -583,7 +579,6 @@ esp_err_t app_manager_control_center_back(void)
         lv_obj_set_hidden(s_cc.root, true);
         _cc_idle_poll();
     }
-    _cc_refresh_band();
     return ESP_OK;
 }
 
@@ -849,6 +844,15 @@ static void _cc_update_card_section(void)
     }
     const bool has_cards = s_cc.mounted_card_count != 0U;
     lv_obj_set_hidden(s_cc.card_section, !has_cards);
+    lv_obj_t *page = lv_obj_get_parent(s_cc.card_section);
+    lv_obj_set_height(page, has_cards ? LV_SIZE_CONTENT : LV_PCT(100));
+    lv_obj_set_style_pad_ver(page, has_cards ? 0 : 8, 0);
+    lv_obj_set_style_pad_row(page, has_cards ? CC_ROW_GAP : 12, 0);
+    lv_obj_set_flex_grow(s_cc.levels, has_cards ? 0 : 1);
+    if (s_cc.radios != NULL)
+    {
+        lv_obj_set_flex_grow(s_cc.radios, has_cards ? 0 : 1);
+    }
     if (!has_cards)
     {
         lv_obj_scroll_to_y(s_cc.panel, 0, LV_ANIM_OFF);
@@ -1088,6 +1092,7 @@ static void _cc_build_radios(lv_obj_t *page)
         return;
     }
     lv_obj_t *row = _cc_box(page, CC_TILE_HEIGHT, true);
+    s_cc.radios = row;
     if (wifi)
     {
         _cc_tile(row, &s_cc.wifi, "Wi-Fi", APP_MANAGER_IMAGE_UI_WIFI, LV_SYMBOL_WIFI);
@@ -1098,36 +1103,23 @@ static void _cc_build_radios(lv_obj_t *page)
     }
 }
 
-static void _cc_level_row(lv_obj_t *page, bool sound)
+static lv_obj_t *_cc_level(lv_obj_t *row, bool sound)
 {
     const app_control_detail_t task = sound ? APP_CONTROL_DETAIL_VOLUME :
                                       APP_CONTROL_DETAIL_BRIGHTNESS;
-    lv_obj_t *row = _cc_box(page, CC_LEVEL_ROW_HEIGHT, true);
     lv_obj_t *button = _cc_button(row);
-    lv_obj_set_flex_flow(button, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(button, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_flex_flow(button, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(button, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
     lv_obj_set_style_pad_hor(button, 16, 0);
-    lv_obj_set_style_pad_column(button, 12, 0);
+    lv_obj_set_style_pad_row(button, 4, 0);
     lv_obj_add_event_cb(button, _cc_detail_event, LV_EVENT_CLICKED, (void *)(uintptr_t)task);
-    lv_obj_t *icon = app_manager_control_icon(button, sound ? APP_MANAGER_IMAGE_UI_VOLUME :
-        APP_MANAGER_IMAGE_UI_BRIGHTNESS, 26,
-        sound ? LV_SYMBOL_VOLUME_MAX : LV_SYMBOL_IMAGE);
-    _cc_icon_color(icon, sound ? APP_THEME_COLOR_AZURE : APP_THEME_COLOR_AMBER);
-    lv_obj_t *title = _cc_label(button, APP_THEME_FONT_BODY, APP_THEME_COLOR_INK,
-                                sound ? "音量" : "亮度");
-    lv_obj_set_flex_grow(title, 1);
-    lv_obj_t *value = _cc_label(button, APP_THEME_FONT_HEAD, APP_THEME_COLOR_INK, "");
-    lv_obj_set_width(value, CC_VALUE_LABEL_W);
-    lv_obj_set_style_text_align(value, LV_TEXT_ALIGN_RIGHT, 0);
-    _cc_icon_color(app_manager_control_icon(button, 0, 0, LV_SYMBOL_RIGHT), APP_THEME_COLOR_INK_FAINT);
-    if (sound)
-    {
-        s_cc.volume_label = value;
-    }
-    else
-    {
-        s_cc.brightness_label = value;
-    }
+
+    lv_obj_t *heading = _cc_box(button, LV_SIZE_CONTENT, true);
+    lv_obj_t *icon = app_manager_control_icon(heading, sound ? APP_MANAGER_IMAGE_UI_VOLUME :
+        APP_MANAGER_IMAGE_UI_BRIGHTNESS, 24, sound ? LV_SYMBOL_VOLUME_MAX : LV_SYMBOL_IMAGE);
+    _cc_icon_color(icon, APP_THEME_COLOR_AZURE);
+    _cc_label(heading, APP_THEME_FONT_SMALL, APP_THEME_COLOR_INK_SOFT, sound ? "音量" : "亮度");
+    return _cc_label(button, APP_THEME_FONT_HEAD, APP_THEME_COLOR_INK, "");
 }
 
 static lv_obj_t *_cc_action(lv_obj_t *parent, const char *title, uint32_t image_id,
@@ -1172,13 +1164,12 @@ static void _cc_build_page(void)
     lv_obj_set_size(panel, s_cc.width - 2 * CC_CONTENT_INSET, height);
     lv_obj_set_scroll_elastic(panel, false);
     lv_obj_set_scroll_chain(panel, false);
-    lv_obj_add_event_cb(panel, _cc_scroll_end, LV_EVENT_SCROLL_END, NULL);
+    lv_obj_add_event_cb(panel, _cc_update_scroll_hint, LV_EVENT_SCROLL_END, NULL);
 
     lv_obj_t *page = _cc_box(panel, LV_SIZE_CONTENT, false);
-    const bool tall = height - CC_CONTROL_HEIGHT >= 32;
+    lv_obj_add_event_cb(page, _cc_update_scroll_hint, LV_EVENT_SIZE_CHANGED, NULL);
     lv_obj_set_style_pad_hor(page, 8, 0);
-    lv_obj_set_style_pad_ver(page, tall ? 8 : 0, 0);
-    lv_obj_set_style_pad_row(page, tall ? 12 : CC_ROW_GAP, 0);
+    lv_obj_set_style_pad_row(page, CC_ROW_GAP, 0);
     lv_obj_t *header = _cc_box(page, CC_HEADER_HEIGHT, true);
     s_cc.clock_label = _cc_label(header, APP_THEME_FONT_HEAD, APP_THEME_COLOR_INK, "");
     s_cc.date_label = _cc_label(header, APP_THEME_FONT_SMALL, APP_THEME_COLOR_INK_SOFT, "");
@@ -1190,10 +1181,11 @@ static void _cc_build_page(void)
     s_cc.cards = _cc_box(s_cc.card_section, LV_SIZE_CONTENT, false);
     lv_obj_set_style_pad_row(s_cc.cards, 12, 0);
 
-    _cc_level_row(page, false);
+    s_cc.levels = _cc_box(page, CC_LEVEL_ROW_HEIGHT, true);
+    s_cc.brightness_label = _cc_level(s_cc.levels, false);
     if (s_cc.ops.get_volume != NULL && s_cc.ops.set_volume != NULL)
     {
-        _cc_level_row(page, true);
+        s_cc.volume_label = _cc_level(s_cc.levels, true);
     }
     _cc_build_radios(page);
     _cc_build_actions(page);
@@ -1281,79 +1273,62 @@ static void _cc_open(void)
     }
     lv_obj_set_hidden(s_cc.root, false);
     _cc_set_state(CC_STATE_ENTERING);
-    _cc_refresh_band();
     _cc_anim_start(0, CC_ANIM_PROGRESS_MAX, lv_anim_path_ease_out,
                    _cc_open_completed);
 }
 
-static bool _cc_band_ready(void)
+static bool _cc_can_pull(void)
 {
-    return s_cc.initialized && s_cc.policy_enabled && !app_manager_lifecycle_exclusive() &&
-           s_cc.state == CC_STATE_HIDDEN && !app_manager_control_center_has_detail() &&
-           !app_manager_is_transitioning() &&
-           app_manager_lifecycle_screen_mutation_allowed();
+    return s_cc.initialized && s_cc.policy_enabled && s_cc.state == CC_STATE_HIDDEN &&
+           !app_manager_lifecycle_exclusive() && !app_manager_control_center_has_detail() &&
+           !app_manager_is_transitioning() && app_manager_lifecycle_screen_mutation_allowed() &&
+           !app_manager_power_menu_is_visible() && !app_manager_task_switcher_is_visible() &&
+           !app_manager_back_gesture_modal_sheet_active();
 }
 
-static bool _cc_band_accepting_input(void)
+void app_manager_control_center_pull_sample(bool first, bool pressed, const lv_point_t *point)
 {
-    /* The band stays clickable behind an opaque system surface so a stale
-     * hidden/clickable flag cannot outlive that surface. Input ownership is
-     * decided here, when the press actually arrives. */
-    return _cc_band_ready() && !app_manager_power_menu_is_visible() &&
-           !app_manager_task_switcher_is_visible();
-}
-
-static void _cc_refresh_band(void)
-{
-    if (s_cc.band == NULL)
+    if (first)
+    {
+        s_cc.band_state = CC_BAND_IDLE;
+        if (point->y >= 0 && point->y < APP_MANAGER_CONTROL_CENTER_BAND_HEIGHT &&
+                point->x >= CC_BAND_CONTROL_RESERVE_PX &&
+                point->x < s_cc.width - CC_BAND_CONTROL_RESERVE_PX && _cc_can_pull())
+        {
+            s_cc.pull_start = *point;
+            s_cc.band_state = CC_BAND_PENDING;
+        }
+        return;
+    }
+    if (s_cc.band_state == CC_BAND_IDLE)
     {
         return;
     }
-    const bool ready = _cc_band_ready();
-    if (!ready)
+    const int32_t down = point->y - s_cc.pull_start.y;
+    const int32_t side = point->x - s_cc.pull_start.x;
+    const bool vertical = down > side && down > -side;
+    if (!pressed)
     {
+        const bool claimed = s_cc.band_state == CC_BAND_CLAIMED;
         s_cc.band_state = CC_BAND_IDLE;
-    }
-    lv_obj_set_hidden(s_cc.band, !ready);
-    lv_obj_set_clickable(s_cc.band, ready);
-}
-
-static void _cc_band_event(lv_event_t *event)
-{
-    const lv_event_code_t code = lv_event_get_code(event);
-    lv_indev_t *indev = lv_event_get_indev(event);
-    if (code == LV_EVENT_PRESSED)
-    {
-        if (!_cc_band_accepting_input())
-        {
-            s_cc.band_state = CC_BAND_IDLE;
-            return;
-        }
-        lv_point_t point;
-        lv_indev_get_point(indev, &point);
-        s_cc.press_y = point.y;
-        s_cc.band_state = CC_BAND_TRACKING;
-    }
-    else if (code == LV_EVENT_PRESSING && s_cc.band_state != CC_BAND_IDLE)
-    {
-        lv_point_t point;
-        lv_indev_get_point(indev, &point);
-        s_cc.band_state = point.y - s_cc.press_y >= CC_BAND_TRIGGER_PX ?
-                          CC_BAND_ARMED : CC_BAND_TRACKING;
-    }
-    else if (code == LV_EVENT_RELEASED)
-    {
-        const bool armed = s_cc.band_state == CC_BAND_ARMED;
-        s_cc.band_state = CC_BAND_IDLE;
-        if (armed && _cc_band_accepting_input())
+        if (claimed && vertical && down >= CC_BAND_TRIGGER_PX && _cc_can_pull())
         {
             (void)app_manager_navigation_submit_system_op(
                 APP_MANAGER_NAV_SYSTEM_CONTROL_CENTER_SHOW, NULL, NULL);
         }
+        return;
     }
-    else if (code == LV_EVENT_PRESS_LOST || code == LV_EVENT_INDEV_RESET)
+    if (s_cc.band_state == CC_BAND_PENDING &&
+            (down >= CC_PULL_SLOP_PX || down <= -CC_PULL_SLOP_PX ||
+             side >= CC_PULL_SLOP_PX || side <= -CC_PULL_SLOP_PX))
     {
-        s_cc.band_state = CC_BAND_IDLE;
+        if (!vertical || !_cc_can_pull())
+        {
+            s_cc.band_state = CC_BAND_IDLE;
+            return;
+        }
+        s_cc.band_state = CC_BAND_CLAIMED;
+        lv_indev_wait_release(s_cc.touch);
     }
 }
 
@@ -1368,45 +1343,6 @@ void app_manager_control_center_set_ops(
     {
         memset(&s_cc.ops, 0, sizeof(s_cc.ops));
     }
-}
-
-static lv_obj_t *_cc_create_band(lv_obj_t *system_layer)
-{
-    lv_obj_t *band = lv_obj_create(system_layer);
-    if (band == NULL)
-    {
-        return NULL;
-    }
-    lv_obj_remove_style_all(band);
-    const int32_t edge_width = app_manager_back_gesture_edge_width();
-    const int32_t left_inset = edge_width > CC_BAND_CONTROL_RESERVE_PX ?
-                               edge_width : CC_BAND_CONTROL_RESERVE_PX;
-    const int32_t band_width = s_cc.width - left_inset -
-                               CC_BAND_CONTROL_RESERVE_PX;
-    if (band_width <= 0)
-    {
-        lv_obj_delete(band);
-        return NULL;
-    }
-    lv_obj_set_pos(band, left_inset, 0);
-    lv_obj_set_size(band, band_width, APP_MANAGER_CONTROL_CENTER_BAND_HEIGHT);
-    lv_obj_set_press_lock(band, true);
-    lv_obj_set_ignore_layout(band, true);
-    lv_obj_set_floating(band, true);
-    lv_obj_set_hidden(band, true);
-    lv_obj_set_clickable(band, false);
-    lv_obj_set_scrollable(band, false);
-    lv_obj_set_scroll_elastic(band, false);
-    lv_obj_set_scroll_momentum(band, false);
-    lv_obj_set_scroll_chain(band, false);
-    lv_obj_set_event_bubble(band, false);
-    lv_obj_set_gesture_bubble(band, false);
-    if (lv_obj_add_event_cb(band, _cc_band_event, LV_EVENT_ALL, NULL) == NULL)
-    {
-        lv_obj_delete(band);
-        return NULL;
-    }
-    return band;
 }
 
 esp_err_t app_manager_control_center_init(void *display, void *touch)
@@ -1456,19 +1392,9 @@ esp_err_t app_manager_control_center_init(void *display, void *touch)
         return ESP_ERR_NO_MEM;
     }
 
-    s_cc.band = _cc_create_band(system_layer);
-    if (s_cc.band == NULL)
-    {
-        lv_indev_remove_event_cb_with_user_data((lv_indev_t *)touch,
-                                                _cc_touch_event, NULL);
-        return ESP_ERR_NO_MEM;
-    }
-
     s_cc.root = lv_obj_create(system_layer);
     if (s_cc.root == NULL)
     {
-        lv_obj_delete(s_cc.band);
-        s_cc.band = NULL;
         lv_indev_remove_event_cb_with_user_data((lv_indev_t *)touch,
                                                 _cc_touch_event, NULL);
         return ESP_ERR_NO_MEM;
@@ -1490,7 +1416,6 @@ esp_err_t app_manager_control_center_init(void *display, void *touch)
         lv_timer_pause(s_cc.poll_timer);
     }
     atomic_store_explicit(&s_cc_published, true, memory_order_release);
-    _cc_refresh_band();
     return ESP_OK;
 }
 
@@ -1517,10 +1442,6 @@ esp_err_t app_manager_control_center_deinit(void)
     if (s_cc.root != NULL && lv_obj_is_valid(s_cc.root))
     {
         lv_obj_delete(s_cc.root);
-    }
-    if (s_cc.band != NULL && lv_obj_is_valid(s_cc.band))
-    {
-        lv_obj_delete(s_cc.band);
     }
     app_manager_control_center_ops_t ops = s_cc.ops;
     atomic_store_explicit(&s_cc_published, false, memory_order_release);
@@ -1571,7 +1492,6 @@ void app_manager_control_center_navigation_begin(void)
     {
         return;
     }
-    s_cc.band_state = CC_BAND_IDLE;
     _cc_close_now();
 }
 
@@ -1609,7 +1529,7 @@ void app_manager_control_center_screen_suspend(void)
 
 void app_manager_control_center_screen_resume(void)
 {
-    _cc_refresh_band();
+    s_cc.band_state = CC_BAND_IDLE;
 }
 
 static esp_err_t _cc_set_enabled_on_ui(void *context)
@@ -1625,7 +1545,6 @@ static esp_err_t _cc_set_enabled_on_ui(void *context)
     {
         _cc_close_now();
     }
-    _cc_refresh_band();
     return ESP_OK;
 }
 

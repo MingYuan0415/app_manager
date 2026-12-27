@@ -11,7 +11,7 @@ extern "C" {
 #endif
 
 /**
- * @brief Create the System Layer control-center surface and top pull band.
+ * @brief Create the System Layer control-center surface.
  * @param display is the presentation display.
  * @param touch is the pointer device used by the pull band.
  * @return ESP_OK when created, otherwise an ESP-IDF error.
@@ -28,7 +28,7 @@ void app_manager_control_center_set_ops(
     const app_manager_control_center_ops_t *ops);
 
 /**
- * @brief Delete the control-center surface and pull band.
+ * @brief Delete the control-center surface.
  * @return ESP_OK when released, otherwise an ESP-IDF error.
  * @note Call only from the LVGL worker.
  */
@@ -95,7 +95,15 @@ const char *app_manager_control_center_card_identity(const lv_obj_t *host);
  */
 void app_manager_control_center_screen_suspend(void);
 
-/** @brief Recompute the pull band after display resume. */
+/**
+ * @brief Feed the shared touch reader's raw sample before LVGL dispatch.
+ * @param first starts a fresh press sequence.
+ * @param pressed is the current pointer state.
+ * @param point is the display coordinate of the sample.
+ */
+void app_manager_control_center_pull_sample(bool first, bool pressed, const lv_point_t *point);
+
+/** @brief Drop stale top-edge input on display resume or navigation. */
 void app_manager_control_center_screen_resume(void);
 
 #ifdef __cplusplus

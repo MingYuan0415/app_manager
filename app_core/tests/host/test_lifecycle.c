@@ -22,6 +22,7 @@
 
 struct _lv_obj_t
 {
+    bool hidden;
     bool live;
     uint32_t generation;
     struct _lv_obj_t *parent;
@@ -122,6 +123,8 @@ static presentation_mock_t s_presentation;
 static FILE *s_lifecycle_log_output;
 static int s_saved_stderr = -1;
 static const char *s_callback_owner_app_id;
+static const char *s_entry_destination;
+static unsigned s_entry_resolutions;
 
 _Static_assert(APP_MANAGER_MSG_COUNT == APP_MANAGER_MSG_ONNEWINTENT + 1,
                "Lifecycle message count must follow the final message");
@@ -184,6 +187,16 @@ static void _lifecycle_log_capture_end(void)
     free(output);
     assert(fclose(s_lifecycle_log_output) == 0);
     s_lifecycle_log_output = NULL;
+}
+
+bool app_manager_back_gesture_is_enabled(void)
+{
+    return true;
+}
+
+void lv_obj_set_hidden(lv_obj_t *obj, bool hidden)
+{
+    obj->hidden = hidden;
 }
 
 void app_manager_back_gesture_navigation_begin(void)
@@ -473,10 +486,17 @@ static const app_manager_page_ops_t s_page_ops =
     .new_intent = _ops_new_intent,
 };
 
+static const char *_resolve_entry(void)
+{
+    s_entry_resolutions++;
+    return s_entry_destination;
+}
+
 static const app_manager_page_definition_t s_shared_page_definition =
 {
     .handler = _page_handler,
     .memory_size = 16U,
+    .resolve_entry = _resolve_entry,
 };
 
 static const app_manager_page_definition_t s_ops_page_definition =
@@ -2193,6 +2213,47 @@ static void _test_transient_page_flow(void)
     assert(_navigate(&call) == ESP_OK);
 }
 
+static void _test_transient_root_entry_resolver(void)
+{
+    _trace_reset();
+    const unsigned root_starts = s_b_root.messages[APP_MANAGER_MSG_ONSTART];
+    const unsigned root_mounts = s_b_root.messages[APP_MANAGER_MSG_ONMOUNT];
+    s_entry_resolutions = 0U;
+
+    s_entry_destination = "one";
+    nav_call_t call = _request(APP_MANAGER_NAV_OP_RUN, "b", NULL);
+    assert(_navigate(&call) == ESP_OK);
+    assert(app_page_is_actived("b", "one"));
+    assert(!app_manager_is_page_present("b", "root"));
+    assert(s_b_root.messages[APP_MANAGER_MSG_ONSTART] == root_starts);
+    assert(s_b_root.messages[APP_MANAGER_MSG_ONMOUNT] == root_mounts);
+    assert(s_entry_resolutions == 1U);
+
+    s_entry_destination = "gate";
+    call = _request(APP_MANAGER_NAV_OP_RUN, "a", NULL);
+    assert(_navigate(&call) == ESP_OK);
+    call = _request(APP_MANAGER_NAV_OP_RUN, "b", NULL);
+    assert(_navigate(&call) == ESP_OK);
+    assert(app_page_is_actived("b", "one"));
+    assert(!app_manager_is_page_present("b", "gate"));
+    assert(s_b_root.messages[APP_MANAGER_MSG_ONSTART] == root_starts);
+    assert(s_entry_resolutions == 1U);
+
+    call = _request(APP_MANAGER_NAV_OP_OPEN_PAGE, "b", "root");
+    assert(_navigate(&call) == ESP_OK);
+    assert(app_page_is_actived("b", "gate"));
+    assert(!app_manager_is_page_present("b", "root"));
+    assert(s_b_root.messages[APP_MANAGER_MSG_ONSTART] == root_starts);
+    assert(s_entry_resolutions == 2U);
+
+    s_entry_destination = NULL;
+    call = _request(APP_MANAGER_NAV_OP_EXIT, "b", NULL);
+    assert(_navigate(&call) == ESP_OK);
+    call = _request(APP_MANAGER_NAV_OP_EXIT, "a", NULL);
+    assert(_navigate(&call) == ESP_OK);
+    assert(app_manager_is_all_closed());
+}
+
 static void _test_transient_root_rollback(void)
 {
     _trace_reset();
@@ -2617,6 +2678,7 @@ int main(void)
     _test_empty_ops_are_noop();
     _test_open_page_root_policy();
     _test_transient_page_flow();
+    _test_transient_root_entry_resolver();
     _test_transient_root_rollback();
     _test_background_root_rollback_keeps_back_target();
     _test_page_stack_snapshot();

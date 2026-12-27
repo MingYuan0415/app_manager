@@ -178,6 +178,12 @@ typedef struct app_manager_page_definition
     /** Typed lifecycle operations; mutually exclusive with handler. */
     const app_manager_page_ops_t *ops;
     uint32_t memory_size;      /**< Zeroed private bytes required per instance. */
+    /**
+     * Optional transient-root resolver, called on the UI worker before mount.
+     * Return a static route ID in this app or NULL to show the pending root.
+     * Read the current snapshot only. A resident non-root page resumes directly.
+     */
+    const char *(*resolve_entry)(void);
 } app_manager_page_definition_t;
 
 /** @brief Application-owned route to an immutable page definition. */
