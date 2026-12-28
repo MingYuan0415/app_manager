@@ -43,8 +43,9 @@ The opaque `*_TINT` variants supply selected and status backgrounds.
   checks the version at compile time.
 - CMake: `REQUIRES lvgl__lvgl`.
 - `resource_manifest.cmake` registers `assets/font.ttf` and the `0x57D0`
-  charging icon (`assets/charging.svg`, 96×96) as build resource records; the
-  assembly layer loads the font and binds it to the font roles.
+  charging icon (`assets/charging.svg`). The icon uses a 96-unit design box
+  with `FIT`, yielding 96 × 96 px on S3 and 83 × 83 px on P4. The assembly
+  layer loads the font and binds it to the font roles.
 - `assets/font.ttf` is the unmodified Alibaba PuHuiTi 3.55 Regular font,
   copyright Alibaba (China) Co., Ltd. It is used under the Alibaba PuHuiTi 3.0
   legal notice reproduced in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md);

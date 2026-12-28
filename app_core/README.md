@@ -57,7 +57,8 @@ Public header `include/app_manager.h` (which also aggregates
   `APP_MANAGER_APP_EXPORT_META_CARD`.
 - UI and resources: `app_manager_ui_post()` / `app_manager_ui_call()` /
   `app_manager_get_ui_dispatch_fn()`, `app_manager_get_font()`,
-  `app_manager_get_image()`.
+  `app_manager_get_image()` and `app_manager_get_sized_image()`. The latter
+  selects a native export by design size with a primary-image fallback.
 
 `include/app_manager_types.h` defines the App/Page descriptor, route,
 definition, Typed Blob, lifecycle messages and transition types;

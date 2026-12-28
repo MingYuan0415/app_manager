@@ -93,12 +93,18 @@ UI pause/resume，不直接修改 nav model 或页面对象。
 构建生成的只读图片由 Apps/App Theme manifest 聚合，装配层使用
 `app_manager_image_resource_config_t` 将产品语义 ID 映射
 到 mmap asset index。App descriptor 使用 `uint32_t icon_id` 绑定应用图标，最近任务快照
-复制该 ID，任务切换器直接在任务行内显示 52 px 图像，资源缺失或 ID 为零时
+复制该 ID，任务切换器在任务行的 52 px 窗口内居中显示主图，资源缺失或 ID 为零时
 回退 LVGL symbol。初始化时 App Manager 在 PSRAM 创建小型描述符表，并校验 LVGL 9
-BIN magic、`RGB565A8`、尺寸、偶数 stride、独立 A8 平面长度及重复语义 ID。描述符表在
+BIN magic、尺寸、偶数 stride、数据长度及语义 ID 唯一性。
+不透明背景使用 `RGB565`，带独立透明度平面的图片使用 `RGB565A8`。描述符表在
 发布前按语义 ID 原地排序，查询时使用二分查找。像素 payload 始终直接指向 `res` 分区的
 mmap Flash 地址。`app_manager_get_image()` 返回的描述符持续到 `app_manager_deinit()`，
 因此全部 LVGL Image 对象必须先由正常页面生命周期销毁。
+
+`APP_MANAGER_IMAGE_VARIANT(id, variant)` 在查找键低 16 位保留基础图片 ID，
+高 16 位选择设计尺寸、背景分块或精灵部件。零表示主图。
+`app_manager_get_sized_image()` 先查找指定设计尺寸，缺失时再查找主图。
+控制中心按选中资源的原尺寸绘制。
 
 每个 App 节点拥有独立 Page 栈，App 节点本身组成前台历史：
 
@@ -565,8 +571,8 @@ screen suspend 或 deinit 也会清除该锁存。show 在发布 `visible` 后�
 esp_err_t app_manager_charging_update(const app_manager_charging_info_t *info);
 ```
 
-充电表面使用 app-manager 主题图 `0x57D0`（96 x 96 px）；产品图片表缺失时回退到
-`LV_SYMBOL_CHARGE`。
+充电表面在 96 × 96 px 窗口内居中显示按面板导出的主题图 `0x57D0`。
+图片缺失时回退到 `LV_SYMBOL_CHARGE`。
 
 ## 8. 统一导航 Gateway
 

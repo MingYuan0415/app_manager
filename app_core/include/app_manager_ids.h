@@ -52,6 +52,14 @@
 /** @brief Stable identifier of the camera application. */
 #define APP_MANAGER_ID_CAMERA "camera"
 
+/**
+ * @brief Key for an additional build-time export of a 16-bit artwork ID.
+ * @param id Base semantic ID, preserved in the low half.
+ * @param variant Design width for icons or zero-based strip index for backgrounds.
+ * @return Image lookup key. Zero selects the primary export.
+ */
+#define APP_MANAGER_IMAGE_VARIANT(id, variant) ((id) | ((variant) * 0x10000U))
+
 /* Shared system UI image semantic IDs. The App resource header aliases these
  * values so a product-wide glyph renumbering has one owner. */
 #define APP_MANAGER_IMAGE_UI_CLOSE      0x5781U

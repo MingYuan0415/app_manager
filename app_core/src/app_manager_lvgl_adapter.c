@@ -736,8 +736,9 @@ static esp_err_t _app_adapter_initialize_images(
         }
         memcpy(&header, memory, sizeof(header));
         size_t data_size = (size_t)size - sizeof(header);
+        const uint8_t format = binding->opaque ? LV_COLOR_FORMAT_RGB565 : LV_COLOR_FORMAT_RGB565A8;
         if (header.magic != LV_IMAGE_HEADER_MAGIC ||
-                header.cf != LV_COLOR_FORMAT_RGB565A8 ||
+                header.cf != format ||
                 header.w != binding->width || header.h != binding->height ||
                 (header.flags & LV_IMAGE_FLAGS_COMPRESSED) != 0U ||
                 (header.stride & 1U) != 0U ||
@@ -750,7 +751,7 @@ static esp_err_t _app_adapter_initialize_images(
             return ESP_ERR_INVALID_SIZE;
         }
         size_t expected_data_size = (size_t)header.stride * header.h;
-        size_t alpha_stride = header.stride / 2U;
+        size_t alpha_stride = binding->opaque ? 0U : header.stride / 2U;
         if (alpha_stride > (SIZE_MAX - expected_data_size) / header.h)
         {
             return ESP_ERR_INVALID_SIZE;

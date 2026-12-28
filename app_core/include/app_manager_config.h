@@ -23,6 +23,7 @@ typedef struct app_manager_image_resource_config
     uint16_t asset_index; /**< Generated mmap asset index. */
     uint16_t width;       /**< Expected decoded width. */
     uint16_t height;      /**< Expected decoded height. */
+    bool opaque;          /**< RGB565 background when true, otherwise RGB565A8. */
 } app_manager_image_resource_config_t;
 
 /** @brief Immutable dependencies copied during application-manager startup. */

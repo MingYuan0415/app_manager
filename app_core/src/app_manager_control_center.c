@@ -188,8 +188,8 @@ static bool _cc_surface_visible(void)
 lv_obj_t *app_manager_control_icon(lv_obj_t *parent, uint32_t image_id, int32_t size,
                                    const char *fallback)
 {
-    const lv_image_dsc_t *dsc = NULL;
-    if (image_id != 0U && app_manager_get_image(image_id, &dsc) == ESP_OK && dsc != NULL)
+    const lv_image_dsc_t *dsc = app_manager_get_sized_image(image_id, size);
+    if (dsc != NULL)
     {
         lv_obj_t *image = lv_image_create(parent);
         if (image != NULL)
@@ -198,10 +198,6 @@ lv_obj_t *app_manager_control_icon(lv_obj_t *parent, uint32_t image_id, int32_t 
             /* The enclosing tile owns all presses. */
             lv_obj_set_clickable(image, false);
             lv_image_set_src(image, dsc);
-            if (dsc->header.w > 0U && dsc->header.w != (uint32_t)size)
-            {
-                lv_image_set_scale(image, (uint32_t)size * 256U / dsc->header.w);
-            }
             return image;
         }
     }

@@ -1913,6 +1913,33 @@ static void _test_semantic_image_resources(void)
     CHECK(app_manager_deinit() == ESP_OK);
     _check_clean_state();
 
+    /* Native opaque backgrounds omit the independent A8 plane. The binding
+     * and the BIN header must still agree before exposing the mmap pointer. */
+    app_manager_image_resource_config_t background = image;
+    background.opaque = true;
+    _mock_reset();
+    config = _make_config();
+    config.image_resources = &background;
+    config.image_resource_count = 1U;
+    CHECK(app_manager_init(&config) == ESP_ERR_INVALID_ARG);
+    _check_clean_state();
+
+    _mock_reset();
+    s_mock_image_file.header.cf = LV_COLOR_FORMAT_RGB565;
+    CHECK(app_manager_init(&config) == ESP_ERR_INVALID_SIZE);
+    _check_clean_state();
+
+    _mock_reset();
+    s_mock_image_file.header.cf = LV_COLOR_FORMAT_RGB565;
+    s_mock_asset_size = (int)sizeof(lv_image_header_t) + 8;
+    CHECK(app_manager_init(&config) == ESP_OK);
+    CHECK(app_manager_get_image(image.semantic_id, &descriptor) == ESP_OK);
+    CHECK(descriptor->header.cf == LV_COLOR_FORMAT_RGB565);
+    CHECK(descriptor->data == s_mock_asset_memory + sizeof(lv_image_header_t));
+    CHECK(descriptor->data_size == 8U);
+    CHECK(app_manager_deinit() == ESP_OK);
+    _check_clean_state();
+
     _mock_reset();
     config = _make_config();
     config.image_resources = &image;
