@@ -739,6 +739,14 @@ static void _cc_refresh_radio(cc_radio_t *radio)
     {
         description = ssid != NULL && ssid[0] != '\0' ? ssid : "已连接";
     }
+    else if (state == APP_MANAGER_RADIO_VERIFYING)
+    {
+        description = "正在验证";
+    }
+    else if (state == APP_MANAGER_RADIO_RECOVERING)
+    {
+        description = "正在恢复";
+    }
     else if (enabled)
     {
         description = radio == &s_cc.wifi ? "未连接" : "已开启";

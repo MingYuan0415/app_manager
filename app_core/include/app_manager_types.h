@@ -467,6 +467,8 @@ typedef enum
     APP_MANAGER_RADIO_OFF = 0, /**< Disabled. */
     APP_MANAGER_RADIO_ON_IDLE, /**< Enabled but not connected. */
     APP_MANAGER_RADIO_CONNECTED, /**< Enabled and connected. */
+    APP_MANAGER_RADIO_VERIFYING, /**< Bluetooth link awaiting authentication. */
+    APP_MANAGER_RADIO_RECOVERING, /**< Bluetooth link recovery in progress. */
 } app_manager_radio_state_t;
 
 /**
