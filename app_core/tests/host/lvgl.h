@@ -24,6 +24,8 @@ typedef void (*lv_event_cb_t)(lv_event_t *event);
 typedef int32_t lv_anim_enable_t;
 
 #define LV_ANIM_OFF 0
+#define LV_MIN(a, b) ((a) < (b) ? (a) : (b))
+#define LV_MAX(a, b) ((a) > (b) ? (a) : (b))
 
 /** @brief Set the visibility of a bound page control. */
 void lv_obj_set_hidden(lv_obj_t *obj, bool hidden);

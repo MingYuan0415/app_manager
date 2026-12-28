@@ -82,6 +82,17 @@ diagnostics API.
   entries on every build, including builds without FreeType support.
 - `linker.lf` retains the single `.app_manager_apps` App descriptor section.
 
+## Product Policy and Display Port
+
+Mosaico maps AI to logical HOME. Its default actions are the contextual
+`HOME_DEFAULT` on a click, the task switcher on a double click and the
+power menu on a long press. The first AI press after screen off only wakes
+the display. Hardware POWER is excluded from key bindings and injection.
+CPU standby is disabled on this product.
+
+The display port's `x_alignment` expands LVGL partial refresh rectangles
+outward to horizontal pixel boundaries, in groups of four on CO5300.
+
 ## Test Boundary
 
 - `tests/host` (see its README) covers the registry, nav model, navigation

@@ -1,4 +1,5 @@
 #include "app_manager_power_menu.h"
+#include "app_manager.h"
 #include "app_manager_power_view.h"
 #include "app_manager_charging.h"
 #include "app_manager_control_center.h"
@@ -47,7 +48,10 @@ bool app_manager_power_menu_is_visible(void)
 
 bool app_manager_power_menu_handle_key(app_manager_key_t key, app_manager_key_event_t event)
 {
-    if (key == APP_MANAGER_KEY_POWER &&
+    const app_manager_device_info_t *device = app_manager_get_device_info();
+    const app_manager_key_t menu_key = device && device->ai_key ?
+                                       APP_MANAGER_KEY_HOME : APP_MANAGER_KEY_POWER;
+    if (key == menu_key &&
             (event == APP_MANAGER_KEY_EVENT_DOWN || event == APP_MANAGER_KEY_EVENT_UP))
     {
         atomic_store(&s_power_down, event == APP_MANAGER_KEY_EVENT_DOWN);

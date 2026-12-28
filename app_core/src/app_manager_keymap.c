@@ -26,7 +26,7 @@ static app_manager_key_action_ops_t s_action_ops;
  * audio bridge calls, keeping the PM state lock out of codec transactions. */
 static uint32_t s_volume_revision;
 
-static const app_manager_key_action_t s_defaults[APP_MANAGER_KEY_COUNT]
+static const app_manager_key_action_t s_two_key_defaults[APP_MANAGER_KEY_COUNT]
 [APP_MANAGER_KEY_GESTURE_COUNT] =
 {
     {
@@ -40,6 +40,28 @@ static const app_manager_key_action_t s_defaults[APP_MANAGER_KEY_COUNT]
         APP_MANAGER_KEY_ACTION_POWER_MENU,
     },
 };
+
+static const app_manager_key_action_t s_ai_defaults[APP_MANAGER_KEY_COUNT]
+[APP_MANAGER_KEY_GESTURE_COUNT] =
+{
+    [APP_MANAGER_KEY_HOME] = {
+        APP_MANAGER_KEY_ACTION_HOME_DEFAULT,
+        APP_MANAGER_KEY_ACTION_TASK_SWITCHER,
+        APP_MANAGER_KEY_ACTION_POWER_MENU,
+    },
+};
+
+static atomic_bool s_ai_key;
+
+bool app_manager_keymap_uses_ai(void)
+{
+    return atomic_load(&s_ai_key);
+}
+
+static const app_manager_key_action_t *_keymap_defaults(size_t key)
+{
+    return app_manager_keymap_uses_ai() ? s_ai_defaults[key] : s_two_key_defaults[key];
+}
 
 static uint32_t _keymap_pack(const app_manager_key_action_t actions[
                                  APP_MANAGER_KEY_GESTURE_COUNT])
@@ -61,13 +83,14 @@ void app_manager_keymap_reset_defaults_local(void)
     for (size_t key = 0U; key < APP_MANAGER_KEY_COUNT; ++key)
     {
         atomic_store_explicit(&s_bindings[key],
-                              _keymap_pack(s_defaults[key]),
+                              _keymap_pack(_keymap_defaults(key)),
                               memory_order_release);
     }
 }
 
-void app_manager_keymap_init(const app_manager_key_action_ops_t *ops)
+void app_manager_keymap_init(const app_manager_key_action_ops_t *ops, bool ai_key)
 {
+    atomic_store(&s_ai_key, ai_key);
     memset(&s_action_ops, 0, sizeof(s_action_ops));
     if (ops != NULL)
     {
@@ -78,6 +101,7 @@ void app_manager_keymap_init(const app_manager_key_action_ops_t *ops)
 
 void app_manager_keymap_deinit(void)
 {
+    atomic_store(&s_ai_key, false);
     memset(&s_action_ops, 0, sizeof(s_action_ops));
     app_manager_keymap_reset_defaults_local();
 }
@@ -249,6 +273,7 @@ void app_manager_keymap_load(void)
                 blob[offset - 1U] = (uint8_t)action;
             }
             loaded[key][gesture] =
+                (!app_manager_keymap_uses_ai() || key != APP_MANAGER_KEY_POWER) &&
                 app_manager_keymap_action_supported(action) ?
                 action : APP_MANAGER_KEY_ACTION_NONE;
         }
@@ -377,6 +402,10 @@ esp_err_t app_manager_key_binding_get(app_manager_key_t key,
     {
         return ESP_ERR_INVALID_ARG;
     }
+    if (app_manager_keymap_uses_ai() && key == APP_MANAGER_KEY_POWER)
+    {
+        return ESP_ERR_NOT_SUPPORTED;
+    }
     *action = app_manager_keymap_get(key, gesture);
     return ESP_OK;
 }
@@ -399,6 +428,10 @@ esp_err_t app_manager_key_binding_set(app_manager_key_t key,
             action >= APP_MANAGER_KEY_ACTION_COUNT)
     {
         return ESP_ERR_INVALID_ARG;
+    }
+    if (app_manager_keymap_uses_ai() && key == APP_MANAGER_KEY_POWER)
+    {
+        return ESP_ERR_NOT_SUPPORTED;
     }
     if (!app_manager_keymap_action_supported(action))
     {
@@ -431,13 +464,13 @@ esp_err_t app_manager_key_binding_reset_defaults(void)
                                          (app_manager_key_t)key,
                                          (app_manager_key_gesture_t)gesture);
             const bool field_changed = previous[key][gesture] !=
-                                       s_defaults[key][gesture];
+                                       _keymap_defaults(key)[gesture];
             changed = changed || field_changed;
             if (field_changed)
             {
                 (void)app_manager_keymap_set_local((app_manager_key_t)key,
                                                    (app_manager_key_gesture_t)gesture,
-                                                   s_defaults[key][gesture],
+                                                   _keymap_defaults(key)[gesture],
                                                    NULL);
             }
         }
@@ -457,7 +490,7 @@ esp_err_t app_manager_key_binding_reset_defaults(void)
                 app_manager_keymap_revert_local(
                     (app_manager_key_t)key,
                     (app_manager_key_gesture_t)gesture,
-                    s_defaults[key][gesture],
+                    _keymap_defaults(key)[gesture],
                     previous[key][gesture]);
             }
         }

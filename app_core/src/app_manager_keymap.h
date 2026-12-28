@@ -14,7 +14,9 @@
     (1U + APP_MANAGER_KEY_COUNT * APP_MANAGER_KEY_GESTURE_COUNT)
 
 /** @brief Install the optional audio action callbacks and reset the snapshot. */
-void app_manager_keymap_init(const app_manager_key_action_ops_t *ops);
+void app_manager_keymap_init(const app_manager_key_action_ops_t *ops, bool ai_key);
+/** @brief Whether AI is the only software key for the active product. */
+bool app_manager_keymap_uses_ai(void);
 /** @brief Load persisted bindings, falling back to defaults on any error. */
 void app_manager_keymap_load(void);
 /** @brief Release the optional callbacks and restore default bindings. */

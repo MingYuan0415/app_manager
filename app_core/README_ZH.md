@@ -33,6 +33,15 @@
 - 非 NULL 的 `font_sizes` 数组在包括无 FreeType 支持的所有构建中都必须恰好包含 `APP_THEME_FONT_MAX` 项。
 - `linker.lf` 保留唯一的 `.app_manager_apps` App descriptor 段。
 
+## 产品策略与显示端口
+
+Mosaico 的 AI 键映射到逻辑 HOME。单击执行与当前页面相关的 `HOME_DEFAULT`，
+双击打开最近任务，长按打开电源菜单。息屏时第一次按 AI 只唤醒屏幕。
+硬件 POWER 不参与软件绑定和事件注入。该产品未启用 CPU 待机。
+
+显示端口的 `x_alignment` 决定 LVGL 局部刷新区域的水平对齐粒度。
+CO5300 将刷新区域向两侧扩展到 4 像素边界。
+
 ## 测试边界
 
 - `tests/host`（见其 README）覆盖 registry、nav model、navigation gateway、lifecycle、mailbox、PM 与 adapter；presentation 转场由 `tests/integration` 覆盖。

@@ -25,6 +25,7 @@ typedef struct bsp_display_transport
     uint8_t transaction_queue_depth;
     uint8_t data_lines;
     uint8_t bits_per_pixel;
+    uint8_t x_alignment;
     bool psram_dma_direct;
 } bsp_display_transport_t;
 

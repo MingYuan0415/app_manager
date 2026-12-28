@@ -54,6 +54,7 @@ typedef enum
     MOCK_THEME_INIT = 0,
     MOCK_ADAPTER_INIT,
     MOCK_REGISTER_DISPLAY,
+    MOCK_SET_AREA_ROUNDER,
     MOCK_REGISTER_TOUCH,
     MOCK_GPIO_INTR_DISABLE,
     MOCK_UI_CALL,
@@ -177,6 +178,9 @@ static unsigned s_panel_draw_calls;
 static unsigned s_fence_calls;
 static unsigned s_display_commit_calls;
 static unsigned s_draw_callback_registrations;
+static unsigned s_area_rounder_registrations;
+static void (*s_area_rounder_cb)(lv_area_t *area, void *user_data);
+static void *s_area_rounder_user_data;
 static unsigned s_initial_touch_disable_calls;
 static unsigned s_gpio_disable_calls;
 static esp_lv_adapter_draw_bitmap_callbacks_t s_draw_callbacks;
@@ -332,6 +336,9 @@ static void _mock_reset(void)
     s_fence_calls = 0;
     s_display_commit_calls = 0;
     s_draw_callback_registrations = 0;
+    s_area_rounder_registrations = 0;
+    s_area_rounder_cb = NULL;
+    s_area_rounder_user_data = NULL;
     s_initial_touch_disable_calls = 0;
     s_gpio_disable_calls = 0;
     memset(&s_draw_callbacks, 0, sizeof(s_draw_callbacks));
@@ -803,6 +810,27 @@ lv_display_t *esp_lv_adapter_register_display(
     s_color_format = LV_COLOR_FORMAT_UNKNOWN;
     s_live.display = 1;
     return &s_display_handle;
+}
+
+esp_err_t esp_lv_adapter_set_area_rounder_cb(
+    lv_display_t *disp,
+    void (*rounder_cb)(lv_area_t *area, void *user_data),
+    void *user_data)
+{
+    _mock_observe_initializing_or_deinitializing();
+    if (disp != &s_display_handle || rounder_cb == NULL ||
+            s_live.display == 0)
+    {
+        s_contract_error = true;
+    }
+    if (_mock_should_fail(MOCK_SET_AREA_ROUNDER))
+    {
+        return s_failure.result;
+    }
+    s_area_rounder_cb = rounder_cb;
+    s_area_rounder_user_data = user_data;
+    s_area_rounder_registrations++;
+    return ESP_OK;
 }
 
 lv_indev_t *esp_lv_adapter_register_touch(
@@ -2108,6 +2136,88 @@ static void _test_te_register_failure_clears_proxy_after_deinit(void)
     _check_clean_state();
 }
 
+static void _test_x_alignment_zero_skips_area_rounder(void)
+{
+    _mock_reset();
+    app_manager_config_t config = _make_config();
+    CHECK(s_display_port.transport.x_alignment == 0U);
+
+    CHECK(app_manager_init(&config) == ESP_OK);
+    CHECK(s_calls[MOCK_SET_AREA_ROUNDER] == 0U);
+    CHECK(s_area_rounder_registrations == 0U);
+    CHECK(s_area_rounder_cb == NULL);
+    CHECK(app_manager_deinit() == ESP_OK);
+    _check_clean_state();
+}
+
+static void _test_x_alignment_registers_area_rounder(void)
+{
+    _mock_reset();
+    bsp_display_port_t aligned_port = s_display_port;
+    aligned_port.transport.x_alignment = 4U;
+    app_manager_config_t config = _make_config();
+    config.disp_port = &aligned_port;
+    const int32_t right_edge = (int32_t)aligned_port.width - 1;
+
+    CHECK(app_manager_init(&config) == ESP_OK);
+    CHECK(s_calls[MOCK_SET_AREA_ROUNDER] == 1U);
+    CHECK(s_area_rounder_registrations == 1U);
+    CHECK(s_area_rounder_cb != NULL);
+    CHECK(s_area_rounder_user_data != NULL);
+    CHECK(s_color_format_calls == 1U);
+
+    lv_area_t area = {.x1 = 5, .y1 = 10, .x2 = 18, .y2 = 20};
+    s_area_rounder_cb(&area, s_area_rounder_user_data);
+    CHECK(area.x1 == 4);
+    CHECK(area.x2 == 19);
+    CHECK(area.y1 == 10);
+    CHECK(area.y2 == 20);
+
+    area = (lv_area_t)
+    {
+        .x1 = -3, .y1 = 7, .x2 = 10, .y2 = 30
+    };
+    s_area_rounder_cb(&area, s_area_rounder_user_data);
+    CHECK(area.x1 == 0);
+    CHECK(area.x2 == 11);
+    CHECK(area.y1 == 7);
+    CHECK(area.y2 == 30);
+
+    area = (lv_area_t)
+    {
+        .x1 = 361, .y1 = 3, .x2 = 400, .y2 = 40
+    };
+    s_area_rounder_cb(&area, s_area_rounder_user_data);
+    CHECK(area.x1 == 360);
+    CHECK(area.x2 == right_edge);
+    CHECK(area.y1 == 3);
+    CHECK(area.y2 == 40);
+
+    CHECK(app_manager_deinit() == ESP_OK);
+    _check_clean_state();
+}
+
+static void _test_area_rounder_failure_unwinds(void)
+{
+    _mock_reset();
+    bsp_display_port_t aligned_port = s_display_port;
+    aligned_port.transport.x_alignment = 4U;
+    app_manager_config_t config = _make_config();
+    config.disp_port = &aligned_port;
+    _mock_inject(MOCK_SET_AREA_ROUNDER, 1U);
+
+    CHECK(app_manager_init(&config) == ESP_FAIL);
+    CHECK(s_failure.seen == 1U);
+    CHECK(s_calls[MOCK_SET_AREA_ROUNDER] == 1U);
+    CHECK(s_area_rounder_registrations == 0U);
+    CHECK(s_area_rounder_cb == NULL);
+    CHECK(s_color_format_calls == 0U);
+    _check_clean_state();
+
+    _mock_clear_injection();
+    _init_then_deinit_successfully();
+}
+
 #if CONFIG_APP_MANAGER_DISPLAY_DIAGNOSTICS
 static void _test_diagnostics_bitmap_display_contract(void)
 {
@@ -2892,6 +3002,9 @@ int main(void)
     _test_disabled_te_uses_default_mode();
     _test_te_profile_uses_proxy_and_disables_startup_touch();
     _test_te_register_failure_clears_proxy_after_deinit();
+    _test_x_alignment_zero_skips_area_rounder();
+    _test_x_alignment_registers_area_rounder();
+    _test_area_rounder_failure_unwinds();
 #if CONFIG_APP_MANAGER_DISPLAY_DIAGNOSTICS
     _test_diagnostics_bitmap_display_contract();
 #endif

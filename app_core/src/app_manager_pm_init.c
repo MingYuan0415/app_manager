@@ -415,7 +415,7 @@ esp_err_t app_manager_control_init(const app_manager_config_t *config)
     }
 
     _control_load_settings();
-    app_manager_keymap_init(&config->key_action_ops);
+    app_manager_keymap_init(&config->key_action_ops, config->device_info.ai_key);
     app_manager_keymap_load();
     _control_reset_runtime_state();
     esp_err_t result = _control_start_task();

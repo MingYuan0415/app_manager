@@ -1308,6 +1308,7 @@ static bool _app_adapter_display_port_equal(const bsp_display_port_t *left,
            left->transport.data_lines == right->transport.data_lines &&
            left->transport.bits_per_pixel ==
            right->transport.bits_per_pixel &&
+           left->transport.x_alignment == right->transport.x_alignment &&
            left->transport.psram_dma_direct ==
            right->transport.psram_dma_direct &&
            left->te.enabled == right->te.enabled &&
@@ -1346,6 +1347,8 @@ static bool _app_adapter_config_equal(const app_manager_config_t *config)
            config->image_resource_count == active->image_resource_count &&
            config->device_info.panel == active->device_info.panel &&
            config->device_info.platform == active->device_info.platform &&
+           config->device_info.internal_storage == active->device_info.internal_storage &&
+           config->device_info.ai_key == active->device_info.ai_key &&
            config->screen_ops.suspend == active->screen_ops.suspend &&
            config->screen_ops.resume_prepare ==
            active->screen_ops.resume_prepare &&
@@ -1471,6 +1474,14 @@ static void _app_adapter_reset_runtime(void)
 #endif
 }
 
+static void _app_adapter_round_area(lv_area_t *area, void *context)
+{
+    const bsp_display_port_t *port = context;
+    const int32_t alignment = port->transport.x_alignment;
+    area->x1 = LV_MAX(0, area->x1 / alignment * alignment);
+    area->x2 = LV_MIN(port->width - 1, (area->x2 + alignment) / alignment * alignment - 1);
+}
+
 static esp_err_t _app_adapter_register_display(
     const bsp_display_port_t *display_port)
 {
@@ -1519,6 +1530,15 @@ static esp_err_t _app_adapter_register_display(
     if (s_display == NULL)
     {
         return ESP_FAIL;
+    }
+    if (display_port->transport.x_alignment > 1U)
+    {
+        esp_err_t result = esp_lv_adapter_set_area_rounder_cb(
+                               s_display, _app_adapter_round_area, (void *)display_port);
+        if (result != ESP_OK)
+        {
+            return result;
+        }
     }
     lv_display_set_color_format(s_display, APP_ADAPTER_COLOR_FORMAT);
     LOG_I("display color format: %s, rows=%u, adapter_ppa=%u",

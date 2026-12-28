@@ -2686,6 +2686,79 @@ int main(void)
            APP_MANAGER_KEY_ACTION_NONE);
     app_manager_keymap_reset_defaults_local();
 
+    /* AI-key mode exposes only HOME gestures and rejects POWER binding access. */
+    s_nv_keymap_valid = false;
+    s_nv_keymap_size = 0U;
+    app_manager_config_t ai_config = key_config;
+    ai_config.device_info.ai_key = true;
+    assert(app_manager_control_init(&ai_config) == ESP_OK);
+    assert(app_manager_input_inject(APP_MANAGER_KEY_POWER,
+                                    APP_MANAGER_KEY_EVENT_DOWN) == ESP_ERR_NOT_SUPPORTED);
+    assert(app_manager_display_enable_startup_touch() == ESP_OK);
+    assert(app_manager_control_open_admission() == ESP_OK);
+    assert(app_manager_key_binding_get(APP_MANAGER_KEY_HOME,
+                                       APP_MANAGER_KEY_GESTURE_SINGLE,
+                                       &bound) == ESP_OK);
+    assert(bound == APP_MANAGER_KEY_ACTION_HOME_DEFAULT);
+    assert(app_manager_key_binding_get(APP_MANAGER_KEY_HOME,
+                                       APP_MANAGER_KEY_GESTURE_DOUBLE,
+                                       &bound) == ESP_OK);
+    assert(bound == APP_MANAGER_KEY_ACTION_TASK_SWITCHER);
+    assert(app_manager_key_binding_get(APP_MANAGER_KEY_HOME,
+                                       APP_MANAGER_KEY_GESTURE_LONG,
+                                       &bound) == ESP_OK);
+    assert(bound == APP_MANAGER_KEY_ACTION_POWER_MENU);
+    for (int gesture = 0; gesture < APP_MANAGER_KEY_GESTURE_COUNT; gesture++)
+    {
+        assert(app_manager_key_binding_get(
+                   APP_MANAGER_KEY_POWER,
+                   (app_manager_key_gesture_t)gesture,
+                   &bound) == ESP_ERR_NOT_SUPPORTED);
+        assert(app_manager_key_binding_set(
+                   APP_MANAGER_KEY_POWER,
+                   (app_manager_key_gesture_t)gesture,
+                   APP_MANAGER_KEY_ACTION_SCREEN_TOGGLE) ==
+               ESP_ERR_NOT_SUPPORTED);
+    }
+
+    /* A wake-only click does not run a rebound action; resetting restores the
+     * AI defaults. */
+    assert(app_manager_key_binding_set(
+               APP_MANAGER_KEY_HOME, APP_MANAGER_KEY_GESTURE_SINGLE,
+               APP_MANAGER_KEY_ACTION_BACK) == ESP_OK);
+    _wait_for_keymap_saved();
+    assert(app_manager_key_binding_get(APP_MANAGER_KEY_HOME,
+                                       APP_MANAGER_KEY_GESTURE_SINGLE,
+                                       &bound) == ESP_OK);
+    assert(bound == APP_MANAGER_KEY_ACTION_BACK);
+    _set_time_ms(0);
+    assert(app_manager_pm_request_screen_off() == ESP_OK);
+    wait_for_state(APP_MANAGER_PM_SCREEN_OFF);
+    const int back_before_ai_wake = atomic_load(&s_back_nav_count);
+    _set_time_ms(100);
+    _home_click_active();
+    wait_for_state(APP_MANAGER_PM_ACTIVE);
+    usleep(50000);
+    assert(atomic_load(&s_back_nav_count) == back_before_ai_wake);
+    assert(app_manager_key_binding_reset_defaults() == ESP_OK);
+    usleep(50000);
+    assert(app_manager_key_binding_get(APP_MANAGER_KEY_HOME,
+                                       APP_MANAGER_KEY_GESTURE_SINGLE,
+                                       &bound) == ESP_OK);
+    assert(bound == APP_MANAGER_KEY_ACTION_HOME_DEFAULT);
+    assert(app_manager_key_binding_get(APP_MANAGER_KEY_HOME,
+                                       APP_MANAGER_KEY_GESTURE_DOUBLE,
+                                       &bound) == ESP_OK);
+    assert(bound == APP_MANAGER_KEY_ACTION_TASK_SWITCHER);
+    assert(app_manager_key_binding_get(APP_MANAGER_KEY_HOME,
+                                       APP_MANAGER_KEY_GESTURE_LONG,
+                                       &bound) == ESP_OK);
+    assert(bound == APP_MANAGER_KEY_ACTION_POWER_MENU);
+    assert(app_manager_key_binding_get(APP_MANAGER_KEY_POWER,
+                                       APP_MANAGER_KEY_GESTURE_SINGLE,
+                                       &bound) == ESP_ERR_NOT_SUPPORTED);
+    assert(app_manager_control_deinit() == ESP_OK);
+
     puts("app-control production-core tests passed");
     return 0;
 }

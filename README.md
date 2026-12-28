@@ -905,10 +905,18 @@ Each logical key (`APP_MANAGER_KEY_HOME`, `APP_MANAGER_KEY_POWER`) has a
 single-click, double-click and long-press binding selected from
 `app_manager_key_action_t`: `NONE`, `HOME_DEFAULT`, `BACK`, `CONTROL_CENTER`,
 `TASK_SWITCHER`, `SCREEN_TOGGLE`, `BRIGHTNESS_UP`, `BRIGHTNESS_DOWN`,
-`VOLUME_UP`, `VOLUME_DOWN`, `MUTE_TOGGLE` and `POWER_MENU`. Defaults are
-HOME single `HOME_DEFAULT`, double `TASK_SWITCHER`, long `NONE`;
-POWER single `SCREEN_TOGGLE`, double `NONE`, long `POWER_MENU`. `HOME_DEFAULT` is the
-contextual HOME single action: when the task switcher is visible it submits
+`VOLUME_UP`, `VOLUME_DOWN`, `MUTE_TOGGLE` and `POWER_MENU`. On two-key
+products HOME defaults to `HOME_DEFAULT`, `TASK_SWITCHER` and `NONE`
+for single, double and long presses. POWER defaults to `SCREEN_TOGGLE`,
+`NONE` and `POWER_MENU`, respectively.
+
+Mosaico maps the AI key to logical HOME. Its single, double and long
+presses default to `HOME_DEFAULT`, `TASK_SWITCHER` and `POWER_MENU`.
+The first AI press after screen off only wakes the display. Hardware
+POWER is excluded from key bindings and injection. CPU standby is disabled
+on this product.
+
+`HOME_DEFAULT` is the contextual HOME single action: when the task switcher is visible it submits
 `APP_MANAGER_NAV_SYSTEM_TASK_SWITCHER_SHOW` to toggle it closed (the switcher
 sits above an overlaid control center); when the control center is visible it
 submits `APP_MANAGER_NAV_SYSTEM_CONTROL_CENTER_SHOW` to toggle it closed and

@@ -134,7 +134,9 @@ void app_manager_power_view_choices(lv_obj_t *parent, bool can_off, bool held,
     }
 
     /* Reserve a fixed line so releasing the key never moves the targets. */
-    const char *hint = held ? "请松开电源键" : (can_off ? "" : "关机不可用");
+    const app_manager_device_info_t *device = app_manager_get_device_info();
+    const char *release = device && device->ai_key ? "请松开 AI 键" : "请松开电源键";
+    const char *hint = held ? release : (can_off ? "" : "关机不可用");
     lv_obj_t *hint_label = _power_view_label(stage, hint, APP_THEME_FONT_SMALL,
         held ? APP_THEME_COLOR_AMBER : APP_THEME_COLOR_INK_FAINT);
     lv_obj_set_height(hint_label, 26);

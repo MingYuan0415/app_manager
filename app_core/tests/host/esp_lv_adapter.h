@@ -168,6 +168,11 @@ esp_err_t esp_lv_adapter_resume(void);
 /** @brief Register a fake display. */
 lv_display_t *esp_lv_adapter_register_display(
     const esp_lv_adapter_display_config_t *config);
+/** @brief Install a fake display area rounder callback. */
+esp_err_t esp_lv_adapter_set_area_rounder_cb(
+    lv_display_t *disp,
+    void (*rounder_cb)(lv_area_t *area, void *user_data),
+    void *user_data);
 /** @brief Register a fake touch input device. */
 lv_indev_t *esp_lv_adapter_register_touch(
     const esp_lv_adapter_touch_config_t *config);
