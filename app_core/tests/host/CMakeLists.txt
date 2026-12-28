@@ -172,6 +172,12 @@ add_adapter_test(adapter_height_240 test_adapter_height_240 240 0 0)
 add_adapter_test(adapter_height_448 test_adapter_height_448 448 0 0)
 add_adapter_test(adapter_diagnostics test_adapter_diagnostics 60 1 0)
 add_adapter_test(adapter_os_none test_adapter_os_none 60 0 1)
+add_adapter_test(adapter_p4 test_adapter_p4 48 0 1)
+target_compile_definitions(test_adapter_p4 PRIVATE
+    ESP_PLATFORM=1
+    CONFIG_IDF_TARGET_ESP32P4=1
+    CONFIG_APP_MANAGER_LVGL_PPA_ACCEL=1
+)
 add_adapter_test(adapter_s3 test_adapter_s3 112 0 1)
 target_compile_definitions(test_adapter_s3 PRIVATE
     ESP_PLATFORM=1

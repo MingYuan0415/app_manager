@@ -1485,7 +1485,9 @@ static esp_err_t _app_adapter_register_display(
             .ver_res = display_port->height,
             .buffer_height = APP_ADAPTER_PARTIAL_BUFFER_HEIGHT,
             .use_psram = true,
-            .enable_ppa_accel = false,
+#if CONFIG_APP_MANAGER_LVGL_PPA_ACCEL
+            .enable_ppa_accel = true,
+#endif
             .require_double_buffer = true,
             .mono_layout = ESP_LV_ADAPTER_MONO_LAYOUT_NONE,
         },
@@ -1518,7 +1520,10 @@ static esp_err_t _app_adapter_register_display(
         return ESP_FAIL;
     }
     lv_display_set_color_format(s_display, APP_ADAPTER_COLOR_FORMAT);
-    LOG_I("display color format: %s", APP_ADAPTER_COLOR_FORMAT_NAME);
+    LOG_I("display color format: %s, rows=%u, adapter_ppa=%u",
+          APP_ADAPTER_COLOR_FORMAT_NAME,
+          (unsigned)display_config.profile.buffer_height,
+          (unsigned)display_config.profile.enable_ppa_accel);
 
     if (te_enabled)
     {

@@ -771,6 +771,11 @@ lv_display_t *esp_lv_adapter_register_display(
             config->profile.hor_res != s_display_port.width ||
             config->profile.ver_res != s_display_port.height ||
             !config->profile.use_psram ||
+#if CONFIG_APP_MANAGER_LVGL_PPA_ACCEL
+            !config->profile.enable_ppa_accel ||
+#else
+            config->profile.enable_ppa_accel ||
+#endif
             !profile_valid ||
             !te_config_valid)
     {
@@ -2011,6 +2016,16 @@ static void _test_disabled_te_uses_default_mode(void)
 {
     _mock_reset();
     app_manager_config_t config = _make_config();
+    const bsp_display_port_t saved_port = s_display_port;
+#if CONFIG_IDF_TARGET_ESP32P4
+    s_display_port.width = 320;
+    s_display_port.height = 480;
+    s_display_port.transport.kind = BSP_DISPLAY_TRANSPORT_SPI;
+    s_display_port.transport.clock_hz = 80000000U;
+    s_display_port.transport.data_lines = 1U;
+    s_display_port.transport.max_transfer_lines = 20U;
+    s_display_port.transport.dma_max_full_lines = 20U;
+#endif
     s_display_port.te.enabled = false;
 
     CHECK(app_manager_init(&config) == ESP_OK);
@@ -2027,7 +2042,7 @@ static void _test_disabled_te_uses_default_mode(void)
     s_draw_bitmap_result = ESP_OK;
     CHECK(app_manager_deinit() == ESP_OK);
     _check_clean_state();
-    s_display_port.te.enabled = true;
+    s_display_port = saved_port;
 }
 
 static void _test_te_profile_uses_proxy_and_disables_startup_touch(void)

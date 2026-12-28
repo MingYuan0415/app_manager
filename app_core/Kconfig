@@ -59,12 +59,25 @@ config APP_MANAGER_LVGL_PARTIAL_BUFFER_HEIGHT
     int "LVGL partial draw buffer height"
     range 1 448
     default 112 if IDF_TARGET_ESP32S3
+    default 48 if IDF_TARGET_ESP32P4
     default 60
     help
         Number of RGB565 display rows in each non-TE LVGL draw buffer.
         On the 448-row S3 panel the default divides a full frame into four
         strips and uses 164864 bytes of PSRAM for both buffers.
         The display transport independently limits each SPI DMA submission.
+        On P4, a 48-row strip fits both 16,368-byte SPI queue slots and
+        divides the 480-row screen evenly.
+
+config APP_MANAGER_LVGL_PPA_ACCEL
+    bool "Accelerate LVGL RGB565 fills and blends with the P4 PPA"
+    depends on IDF_TARGET_ESP32P4 && LV_USE_DRAW_SW && !LV_USE_PPA
+    depends on LV_OS_NONE || LV_DRAW_SW_DRAW_UNIT_CNT = 1
+    default y
+    help
+        Use esp_lvgl_adapter's PPA blend handler with one software draw unit.
+        The adapter handles small or unsupported operations in software.
+        Disable to measure the software path at the same buffer height.
 
 config APP_MANAGER_LVGL_WORKER_STACK_SIZE
     int
