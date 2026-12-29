@@ -434,12 +434,13 @@ typedef struct app_manager_input_ops
 
 /* ── Standby ops (adapted from system_pm and injected by main) ── */
 
-/** @brief Non-blocking operations for the system standby bridge. */
+/** @brief System standby operations executed by the app-control task. */
 typedef struct app_manager_standby_ops
 {
     /** Queue standby work without running sleep inline. */
     esp_err_t (*request_standby)(void);
-    /** Queue cancellation of a pending standby transaction. */
+    /** Cancel preparation or finish recovery. Return ESP_OK when idle.
+     * The worker retries errors before restoring the display and input. */
     esp_err_t (*cancel_standby)(void);
     /**
      * Return whether a new standby transaction may be started.

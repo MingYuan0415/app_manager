@@ -463,10 +463,9 @@ esp_err_t app_manager_control_finish_standby(void)
     {
         return ESP_OK;
     }
-    /* A completed transaction can already be idle. A failed peripheral
-     * resume, however, must be retried before releasing the standby state. */
-    const esp_err_t result = s_standby_ops.cancel_standby();
-    return result == ESP_ERR_INVALID_STATE ? ESP_OK : result;
+    /* Idle already returns ESP_OK. A committed sleep or unfinished recovery
+     * must finish before the worker restores the display and input. */
+    return s_standby_ops.cancel_standby();
 }
 
 esp_err_t app_manager_control_prepare_shutdown(void)

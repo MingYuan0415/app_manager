@@ -36,7 +36,7 @@ static atomic_int s_brightness_restore_count;
 static atomic_int s_standby_request_count;
 static atomic_int s_standby_cancel_count;
 static atomic_bool s_standby_allowed;
-static atomic_bool s_fail_standby_recovery;
+static atomic_int s_standby_cancel_result;
 static bool s_charging_key_owned;
 static atomic_int s_ui_post_count;
 static atomic_int s_run_home_count;
@@ -623,7 +623,7 @@ static esp_err_t _standby_request(void)
 static esp_err_t _standby_cancel(void)
 {
     atomic_fetch_add(&s_standby_cancel_count, 1);
-    return atomic_load(&s_fail_standby_recovery) ? ESP_ERR_TIMEOUT : ESP_OK;
+    return (esp_err_t)atomic_load(&s_standby_cancel_result);
 }
 
 static bool _standby_is_allowed(void)
@@ -973,6 +973,7 @@ static void _reset_mocks(void)
     atomic_store(&s_standby_request_count, 0);
     atomic_store(&s_standby_cancel_count, 0);
     atomic_store(&s_standby_allowed, true);
+    atomic_store(&s_standby_cancel_result, ESP_OK);
     atomic_store(&s_ui_post_count, 0);
     atomic_store(&s_run_home_count, 0);
     atomic_store(&s_home_nav_recents_count, 0);
@@ -1812,11 +1813,11 @@ int main(void)
     wait_for_state(APP_MANAGER_PM_STANDBY);
     const int before_background_resume = atomic_load(&s_screen_resume_count);
     const int before_background_cancel = atomic_load(&s_standby_cancel_count);
-    atomic_store(&s_fail_standby_recovery, true);
+    atomic_store(&s_standby_cancel_result, ESP_ERR_TIMEOUT);
     assert(app_manager_pm_notify_background_wake() == ESP_OK);
     _wait_for_count(&s_standby_cancel_count, before_background_cancel + 1);
     assert(app_manager_pm_get_state() == APP_MANAGER_PM_STANDBY);
-    atomic_store(&s_fail_standby_recovery, false);
+    atomic_store(&s_standby_cancel_result, ESP_OK);
     wait_for_state(APP_MANAGER_PM_SCREEN_OFF);
     assert(atomic_load(&s_screen_suspended));
     assert(atomic_load(&s_screen_resume_count) == before_background_resume);
@@ -1825,8 +1826,16 @@ int main(void)
     assert(app_manager_pm_standby_commit_guard(second_system_generation + 1, NULL));
     app_manager_pm_standby_commit_callback(second_system_generation + 1, NULL);
     wait_for_state(APP_MANAGER_PM_STANDBY);
+    const int before_user_wake_resume = atomic_load(&s_screen_resume_count);
+    const int before_user_wake_cancel = atomic_load(&s_standby_cancel_count);
+    atomic_store(&s_standby_cancel_result, ESP_ERR_INVALID_STATE);
     assert(app_manager_pm_notify_user_activity_from_isr());
+    _wait_for_count(&s_standby_cancel_count, before_user_wake_cancel + 2);
+    assert(app_manager_pm_get_state() == APP_MANAGER_PM_STANDBY);
+    assert(atomic_load(&s_screen_resume_count) == before_user_wake_resume);
+    atomic_store(&s_standby_cancel_result, ESP_OK);
     wait_for_state(APP_MANAGER_PM_ACTIVE);
+    assert(atomic_load(&s_screen_resume_count) == before_user_wake_resume + 1);
 
     atomic_store(&s_block_screen_suspend, true);
     int blocked_suspend_before = atomic_load(&s_screen_suspend_count);
