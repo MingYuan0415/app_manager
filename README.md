@@ -1140,11 +1140,17 @@ PSRAM draw buffers (164,864 B total). A full 448-row frame takes four strips.
 BSP requests 5 rows (3,680 B) per SPI transaction at queue depth 2. IDF 6.1
 rounds the transaction limit to 4,092 B, so up to 8,184 B of pixel data can
 occupy internal DMA bounce buffers at once, excluding allocator overhead.
-With software support for `RGB565_SWAPPED`, S3 firmware draws in panel byte
-order so the adapter skips its full-strip byte swap. Opaque snapshots convert
-to panel order in place once before animation. The FADE target stays in native
-RGB565 for blending. P4 and the simulator keep native RGB565 draw buffers. The S3 path
-enables no PSRAM direct DMA and depends on no periodic SPI fence.
+The S3 path uses neither PSRAM direct DMA nor a periodic SPI fence.
+
+ESP-Mosaico uses two 160-row PSRAM draw buffers (307,200 B total) with
+direct DMA. A full 480-row frame takes three strips. Each 153,600 B strip
+fits the five transaction slots of the Mosaico QSPI queue.
+
+With software support for `RGB565_SWAPPED`, ESP32-S3 and ESP32-S31 firmware
+draw in panel byte order so the adapter skips its full-strip byte swap.
+Opaque snapshots convert to panel order in place once before animation.
+The FADE target stays in native RGB565 for blending. P4 and the simulator
+keep native RGB565 draw buffers.
 
 `CONFIG_APP_MANAGER_DISPLAY_DIAGNOSTICS` enables device measurements during
 development. The simulator mirrors the configuration and returns

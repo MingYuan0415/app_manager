@@ -2080,6 +2080,17 @@ static void _test_disabled_te_uses_default_mode(void)
     s_display_port.transport.data_lines = 1U;
     s_display_port.transport.max_transfer_lines = 20U;
     s_display_port.transport.dma_max_full_lines = 20U;
+#elif CONFIG_IDF_TARGET_ESP32S31
+    s_display_port.width = 480;
+    s_display_port.height = 480;
+    s_display_port.transport.kind = BSP_DISPLAY_TRANSPORT_QSPI;
+    s_display_port.transport.clock_hz = 40000000U;
+    s_display_port.transport.data_lines = 4U;
+    s_display_port.transport.max_transfer_lines = 30U;
+    s_display_port.transport.dma_max_full_lines = 30U;
+    s_display_port.transport.transaction_queue_depth = 5U;
+    s_display_port.transport.psram_dma_direct = true;
+    s_display_port.transport.x_alignment = 4U;
 #endif
     s_display_port.te.enabled = false;
 
@@ -2090,6 +2101,15 @@ static void _test_disabled_te_uses_default_mode(void)
     CHECK(s_color_format_calls == 1U);
     CHECK(s_color_format == EXPECTED_COLOR_FORMAT);
     CHECK(s_draw_callback_registrations == 1U);
+#if CONFIG_IDF_TARGET_ESP32S31
+    CHECK(s_area_rounder_cb != NULL);
+    lv_area_t area = {.x1 = 475, .y1 = 479, .x2 = 500, .y2 = 479};
+    s_area_rounder_cb(&area, s_area_rounder_user_data);
+    CHECK(area.x1 == 472);
+    CHECK(area.x2 == 479);
+    CHECK(area.y1 == 479);
+    CHECK(area.y2 == 479);
+#endif
     s_draw_bitmap_result = ESP_FAIL;
     CHECK(app_manager_display_commit_initial() == ESP_FAIL);
     CHECK(s_panel_draw_calls == 1U);

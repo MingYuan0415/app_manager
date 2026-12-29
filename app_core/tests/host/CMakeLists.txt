@@ -185,6 +185,19 @@ target_compile_definitions(test_adapter_s3 PRIVATE
     CONFIG_LV_DRAW_SW_SUPPORT_RGB565_SWAPPED=1
     EXPECTED_COLOR_FORMAT=LV_COLOR_FORMAT_RGB565_SWAPPED
 )
+add_adapter_test(adapter_s31 test_adapter_s31 160 0 1)
+target_compile_definitions(test_adapter_s31 PRIVATE
+    ESP_PLATFORM=1
+    CONFIG_IDF_TARGET_ESP32S31=1
+    CONFIG_LV_DRAW_SW_SUPPORT_RGB565_SWAPPED=1
+    EXPECTED_COLOR_FORMAT=LV_COLOR_FORMAT_RGB565_SWAPPED
+)
+add_adapter_test(adapter_s31_native test_adapter_s31_native 160 0 1)
+target_compile_definitions(test_adapter_s31_native PRIVATE
+    ESP_PLATFORM=1
+    CONFIG_IDF_TARGET_ESP32S31=1
+    CONFIG_LV_DRAW_SW_SUPPORT_RGB565_SWAPPED=0
+)
 
 add_executable(test_display_diagnostics_disabled
     test_display_diagnostics_disabled.c
