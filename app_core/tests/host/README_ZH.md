@@ -8,8 +8,9 @@ LVGL adapter 源文件，仅将 FreeRTOS/LVGL/硬件 port 接口替换为宿主 
 套件覆盖持久化、显示诊断 profile、App 自有 route 与共享 definition 校验、随机模型不变量、
 固定容量导航池（`CONFIG_APP_MANAGER_NAV_COMMAND_CAPACITY`，产品基线 8）、值复制语义、
 回调重入、两条超时路径、七阶段生命周期顺序、new intent 投递、驻留淘汰、detached 清理、
-Screen 回滚、suspend/resume，以及可重试的 PAUSE/STOP 失败。adapter 测试启用文件系统与
-FreeType 路径，并在每个初始化和清理边界注入失败，以验证逆序回滚与重试行为。control 套件
+Screen 回滚、suspend/resume，以及可重试的 PAUSE/STOP 失败。适配器测试通过模拟接口覆盖文件映射、字体初始化与释放，
+并在各个阶段注入失败，验证逆序回滚与重试行为。`test_mtfont.c` 单独检查文件查找、绑定、
+部分发布、缓存仍在使用时的释放与重试。control 套件
 还在待机边界注入活动，确认已接纳的唤醒请求不会被 generation 初始化覆盖；它验证启动期
 input/PM 接纳保持关闭、亮度操作经 UI dispatcher 执行，以及 suspend 回滚失败后重启
 inactivity epoch 而不是每个轮询 tick 重试。熄屏亮度更新、启动触摸门控与启动/deinit 接纳

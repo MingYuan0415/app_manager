@@ -17,6 +17,7 @@
 #include "esp_lv_adapter.h"
 #include "esp_heap_caps.h"
 #include "esp_mmap_assets.h"
+#include "mtfont_lvgl.h"
 
 #include <stdlib.h>
 
@@ -30,11 +31,6 @@ struct _lv_display_t
 };
 
 struct _lv_indev_t
-{
-    int marker;
-};
-
-struct _lv_font_t
 {
     int marker;
 };
@@ -65,8 +61,10 @@ typedef enum
     MOCK_MMAP_NEW,
     MOCK_MMAP_FILE_COUNT,
     MOCK_FS_MOUNT,
+    MOCK_FONT_OPEN,
     MOCK_FONT_INIT,
-    MOCK_FONT_GET,
+    MOCK_FONT_BIND,
+    MOCK_FONT_CLEAR,
     MOCK_THEME_SET_FONT,
     MOCK_THEME_LVGL_ATTACH,
     MOCK_THEME_LVGL_DETACH,
@@ -229,7 +227,7 @@ static lv_color_format_t s_color_format;
 static struct _lv_display_t s_display_handle;
 static struct _lv_indev_t s_touch_handle;
 static struct _lv_obj_t s_screen_handle;
-static struct _lv_font_t s_font_handles[APP_THEME_FONT_MAX];
+static const uint8_t s_font_bytes[] = {0x4D, 0x54, 0x46, 0x31};
 static struct mmap_assets_t s_assets_handle;
 static int s_fs_handle;
 typedef struct mock_image_file
@@ -522,7 +520,7 @@ static app_manager_config_t _make_config(void)
         .font_sizes = NULL,
         .font_count = 0,
         .res_fs_letter = 'F',
-        .resource_file_count = 1U,
+        .resource_file_count = 2U,
         .resource_checksum = 0x4303U,
         .screen_ops = {
             .suspend = _screen_suspend,
@@ -591,10 +589,13 @@ void app_theme_deinit(void)
 esp_err_t app_theme_set_font(app_theme_font_id_t id, const lv_font_t *font)
 {
     _mock_observe_initializing_or_deinitializing();
-    if (id < APP_THEME_FONT_BODY || id >= APP_THEME_FONT_MAX || font == NULL)
+    static const uint16_t sizes[] = APP_THEME_FONT_SIZES;
+    if (id < APP_THEME_FONT_BODY || id >= APP_THEME_FONT_MAX || font == NULL ||
+            (int)id != s_live.fonts || font->px != sizes[id])
     {
         s_contract_error = true;
     }
+    s_live.fonts++;
     return _mock_should_fail(MOCK_THEME_SET_FONT) ? s_failure.result : ESP_OK;
 }
 
@@ -1054,7 +1055,7 @@ esp_err_t mmap_assets_new(const mmap_assets_config_t *config,
     _mock_observe_initializing_or_deinitializing();
     if (config == NULL || ret_item == NULL ||
             strcmp(config->partition_label, "res") != 0 ||
-            config->max_files != 1 || config->checksum != 0x4303U ||
+            config->max_files != 2 || config->checksum != 0x4303U ||
             config->flags.mmap_enable == 0)
     {
         s_contract_error = true;
@@ -1089,25 +1090,35 @@ int mmap_assets_get_stored_files(mmap_assets_handle_t handle)
     {
         s_contract_error = true;
     }
-    return _mock_should_fail(MOCK_MMAP_FILE_COUNT) ? 0 : 1;
+    return _mock_should_fail(MOCK_MMAP_FILE_COUNT) ? 0 : 2;
+}
+
+const char *mmap_assets_get_name(mmap_assets_handle_t handle, int index)
+{
+    if (handle != &s_assets_handle || s_live.mmap == 0 || index < 0 || index > 1)
+    {
+        s_contract_error = true;
+        return NULL;
+    }
+    return index == 0 ? "image.bin" : "font.mtf";
 }
 
 const uint8_t *mmap_assets_get_mem(mmap_assets_handle_t handle, int index)
 {
-    if (handle != &s_assets_handle || s_live.mmap == 0 || index != 0)
+    if (handle != &s_assets_handle || s_live.mmap == 0 || index < 0 || index > 1)
     {
         s_contract_error = true;
     }
-    return s_mock_asset_memory;
+    return index == 0 ? s_mock_asset_memory : s_font_bytes;
 }
 
 int mmap_assets_get_size(mmap_assets_handle_t handle, int index)
 {
-    if (handle != &s_assets_handle || s_live.mmap == 0 || index != 0)
+    if (handle != &s_assets_handle || s_live.mmap == 0 || index < 0 || index > 1)
     {
         s_contract_error = true;
     }
-    return s_mock_asset_size;
+    return index == 0 ? s_mock_asset_size : (int)sizeof(s_font_bytes);
 }
 
 esp_err_t esp_lv_adapter_fs_mount(const fs_cfg_t *config,
@@ -1116,7 +1127,7 @@ esp_err_t esp_lv_adapter_fs_mount(const fs_cfg_t *config,
     _mock_observe_initializing_or_deinitializing();
     if (config == NULL || ret_handle == NULL ||
             config->fs_letter != s_expected_drive_letter ||
-            config->fs_nums != 1 || config->fs_assets != &s_assets_handle)
+            config->fs_nums != 2 || config->fs_assets != &s_assets_handle)
     {
         s_contract_error = true;
     }
@@ -1129,65 +1140,45 @@ esp_err_t esp_lv_adapter_fs_mount(const fs_cfg_t *config,
     return ESP_OK;
 }
 
-esp_err_t esp_lv_adapter_ft_font_init(
-    const esp_lv_adapter_ft_font_config_t *config,
-    esp_lv_adapter_ft_font_handle_t *handle)
+mtfont_status_t mtfont_open(mtfont_face_t *face, const void *bytes, size_t length)
 {
-    static const uint16_t expected_sizes[] = APP_THEME_FONT_SIZES;
-    const char expected_path[] =
-    {
-        s_expected_drive_letter, ':', 'f', 'o', 'n', 't', '.', 't', 't', 'f', '\0'
-    };
     _mock_observe_initializing_or_deinitializing();
-    unsigned next_font = (unsigned)s_live.fonts;
-    if (config == NULL || handle == NULL || next_font >= APP_THEME_FONT_MAX ||
-            strcmp(config->name, expected_path) != 0 ||
-            config->size != expected_sizes[next_font] ||
-            config->style != ESP_LV_ADAPTER_FT_FONT_STYLE_NORMAL ||
-            config->mem != NULL ||
-            config->mem_size != 0)
+    if (s_live.fs == 0 || bytes != s_font_bytes || length != sizeof(s_font_bytes))
     {
         s_contract_error = true;
     }
-    if (_mock_should_fail(MOCK_FONT_INIT))
-    {
-        return s_failure.result;
-    }
-    *handle = &s_font_handles[next_font];
-    s_live.fonts++;
-    return ESP_OK;
+    face->bytes = bytes;
+    return _mock_should_fail(MOCK_FONT_OPEN) ? MTFONT_INVALID : MTFONT_OK;
 }
 
-const lv_font_t *esp_lv_adapter_ft_font_get(
-    esp_lv_adapter_ft_font_handle_t handle)
+bool mtfont_lv_init(mtfont_lv_context_t *ctx, const mtfont_lv_config_t *config)
 {
     _mock_observe_initializing_or_deinitializing();
-    bool found = false;
-    for (int i = 0; i < s_live.fonts; i++)
-    {
-        if (handle == &s_font_handles[i])
-        {
-            found = true;
-            break;
-        }
-    }
-    if (!found)
+    if (config->face->bytes != s_font_bytes || config->slots == NULL ||
+            config->slot_count == 0 || config->pixel_budget == 0)
     {
         s_contract_error = true;
     }
-    if (_mock_should_fail(MOCK_FONT_GET))
-    {
-        return NULL;
-    }
-    return (const lv_font_t *)handle;
+    ctx->config = *config;
+    return !_mock_should_fail(MOCK_FONT_INIT);
 }
 
-esp_err_t esp_lv_adapter_ft_font_deinit(
-    esp_lv_adapter_ft_font_handle_t handle)
+bool mtfont_lv_bind(mtfont_lv_font_t *font, mtfont_lv_context_t *ctx,
+                    unsigned px)
 {
     _mock_observe_initializing_or_deinitializing();
-    if (s_live.fonts <= 0 ||
-            handle != &s_font_handles[s_live.fonts - 1] ||
+    if (ctx->config.face->bytes != s_font_bytes || s_live.fonts != 0)
+    {
+        s_contract_error = true;
+    }
+    font->font.px = px;
+    return !_mock_should_fail(MOCK_FONT_BIND);
+}
+
+bool mtfont_lv_clear(mtfont_lv_context_t *ctx)
+{
+    _mock_observe_initializing_or_deinitializing();
+    if (s_live.fonts <= 0 || ctx->config.face->bytes != s_font_bytes ||
             s_live.adapter == 0 || s_live.fs == 0 ||
             s_live.theme != 0 ||
             s_live.control != 0 || s_live.navigation != 0 ||
@@ -1198,8 +1189,12 @@ esp_err_t esp_lv_adapter_ft_font_deinit(
     {
         s_contract_error = true;
     }
-    s_live.fonts--;
-    return ESP_OK;
+    if (_mock_should_fail(MOCK_FONT_CLEAR))
+    {
+        return false;
+    }
+    s_live.fonts = 0;
+    return true;
 }
 
 esp_err_t esp_lv_adapter_start(void)
@@ -1783,6 +1778,7 @@ static void _init_then_deinit_successfully(void)
 {
     app_manager_config_t config = _make_config();
     unsigned font_init_calls = s_calls[MOCK_FONT_INIT];
+    unsigned bind_calls = s_calls[MOCK_FONT_BIND];
     unsigned theme_attach_calls = s_calls[MOCK_THEME_LVGL_ATTACH];
     unsigned theme_detach_calls = s_calls[MOCK_THEME_LVGL_DETACH];
     unsigned ui_calls = s_calls[MOCK_UI_CALL];
@@ -1794,7 +1790,8 @@ static void _init_then_deinit_successfully(void)
     CHECK(device_info->panel == config.device_info.panel);
     CHECK(device_info->platform == config.device_info.platform);
     CHECK(s_live.fonts == APP_THEME_FONT_MAX);
-    CHECK(s_calls[MOCK_FONT_INIT] - font_init_calls == APP_THEME_FONT_MAX);
+    CHECK(s_calls[MOCK_FONT_INIT] - font_init_calls == 1U);
+    CHECK(s_calls[MOCK_FONT_BIND] - bind_calls == APP_THEME_FONT_MAX);
     CHECK(s_calls[MOCK_THEME_LVGL_ATTACH] == theme_attach_calls + 1U);
     CHECK(s_calls[MOCK_UI_CALL] == ui_calls + 1U);
     CHECK(host_charging_initialized);
@@ -2311,8 +2308,9 @@ static void _test_each_init_failure_rolls_back(void)
         {MOCK_MMAP_NEW, 1, "mmap"},
         {MOCK_MMAP_FILE_COUNT, 1, "empty assets"},
         {MOCK_FS_MOUNT, 1, "filesystem"},
-        {MOCK_FONT_INIT, 4, "font init"},
-        {MOCK_FONT_GET, 4, "font handle"},
+        {MOCK_FONT_OPEN, 1, "font open"},
+        {MOCK_FONT_INIT, 1, "font init"},
+        {MOCK_FONT_BIND, 4, "font bind"},
         {MOCK_THEME_SET_FONT, 4, "theme font"},
         {MOCK_THEME_LVGL_ATTACH, 1, "theme lvgl attach"},
         {MOCK_ADAPTER_START, 1, "adapter start"},
@@ -2373,7 +2371,14 @@ static void _test_cleanup_failure_is_retryable(mock_op_t cleanup_op)
     const unsigned cleanup_calls = s_calls[cleanup_op];
 
     _mock_inject(cleanup_op, 1);
-    CHECK(app_manager_deinit() == ESP_FAIL);
+    const esp_err_t expected = cleanup_op == MOCK_FONT_CLEAR ?
+                               ESP_ERR_INVALID_STATE : ESP_FAIL;
+    CHECK(app_manager_deinit() == expected);
+    if (cleanup_op == MOCK_FONT_CLEAR)
+    {
+        CHECK(s_live.fonts == APP_THEME_FONT_MAX);
+        CHECK(s_live.mmap == 1 && s_live.adapter == 1 && s_live.theme == 0);
+    }
     CHECK(!app_manager_is_initialized());
 
     CHECK(!_mock_resources_are_zero());
@@ -2403,6 +2408,7 @@ static void _test_all_cleanup_failures_are_retryable(void)
         MOCK_PRESENTATION_DEINIT,
         MOCK_MAILBOX_DEINIT,
         MOCK_ADAPTER_LOCK,
+        MOCK_FONT_CLEAR,
         MOCK_ADAPTER_PAUSE,
         MOCK_IO_FENCE,
         MOCK_MMAP_DEL,

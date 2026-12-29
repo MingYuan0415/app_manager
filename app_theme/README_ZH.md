@@ -26,10 +26,26 @@
 
 - `idf_component.yml`：`idf: ">=5.0"`；`lvgl/lvgl` 9.6 由根工程按目标生成的 `dependencies.lock.<target>` 固定，本地主题副本在编译期检查版本。
 - CMake：`REQUIRES lvgl__lvgl`。
-- `resource_manifest.cmake` 将 `assets/font.ttf` 与 `0x57D0` 充电图标（`assets/charging.svg`）注册为构建资源。图标以设计边长 96 应用 `FIT`，在 S3 上导出为 96 × 96 px，在 P4 上为 83 × 83 px。装配层加载字体并绑定到字体角色。
-- `assets/font.ttf` 为未修改的阿里巴巴普惠体 3.55 Regular，版权归阿里巴巴（中国）有限公司所有；使用条款见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 中的《阿里巴巴普惠体3.0版》法律声明，更新字体资源时必须保留其内嵌版权声明。
+- `resource_manifest.cmake` 注册 [MicroTech Sans SC](assets/font.mtf) 和充电图标
+  （`0x57D0`、`assets/charging.svg`）。图标以设计边长 96 应用 `FIT`，在 S3 上导出为 96 × 96 px，在 P4 上为 83 × 83 px。
+- 七档主题字体共用一个 MTF1 字包，源自 Noto Sans SC 2.04 的 400 字重。
+  [字符范围](font-ranges.txt) 涵盖 28,123 个 Unicode 码点。
+  字包内嵌[版权声明和 OFL 1.1](font-OFL.txt)，来源与修改说明见[第三方声明](THIRD_PARTY_NOTICES.md)。
 - `sdkconfig.defaults` 关闭 LVGL 内建主题；`src/app_theme_lvgl.c` 通过仅主题可见的控件掩码编译项目自有的固定版本 `src/lv_theme_default_local.inc` 默认主题副本，控件 Kconfig 保持开启，未使用控件由 `--gc-sections` 回收；本地副本固定为 LVGL 9.6，并在编译期检查版本。
 - `src/lv_theme_default_local.inc` 派生自 LVGL 的 MIT 默认主题，上游声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+
+## 重新生成字包
+
+仅维护字体时需要安装 [MTFont 主机工具](https://github.com/MingYuan0415/mtfont)。
+将 `SOURCE` 设为原始可变字体文件路径，`THEME` 设为本组件的绝对路径，
+在 MTFont 仓库根目录运行以下命令。
+
+```sh
+python -m mtfont build "$SOURCE" --weight 400 --grid 320 \
+  --ranges "$(cat "$THEME/font-ranges.txt")" --notice "$THEME/font-OFL.txt" \
+  -o "$THEME/assets/font.mtf"
+python -m mtfont verify "$THEME/assets/font.mtf"
+```
 
 ## 测试边界
 

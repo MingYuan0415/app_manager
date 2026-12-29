@@ -69,17 +69,24 @@ diagnostics API.
 ## Configuration and Dependencies
 
 - `idf_component.yml`: `idf: ">=5.0"`, `espressif/esp_lvgl_adapter: "0.8.0~1"`.
-- CMake: `REQUIRES app_theme bsp lvgl__lvgl esp_common`; `PRIV_REQUIRES espressif__esp_lvgl_adapter esp_lcd esp_driver_gpio mt_log nvs_flash nv_storage esp_timer freertos heap esp_mmap_assets`.
+- CMake: `REQUIRES app_theme bsp lvgl__lvgl esp_common`; `PRIV_REQUIRES espressif__esp_lvgl_adapter esp_lcd esp_driver_gpio mt_log nvs_flash nv_storage esp_timer freertos heap esp_mmap_assets mtfont`.
 - Product capacity and behavior are determined by the `CONFIG_APP_MANAGER_*`
   symbols in `Kconfig`; the assembly is provided by `main` through
   `app_manager_config_t`.
-- With `CONFIG_ESP_LVGL_ADAPTER_ENABLE_FS` disabled, the generated resource
-  count is zero and no image binding may be supplied; the adapter initializes
-  without the mmap resource filesystem only when FreeType is also disabled.
-  FS disabled with FreeType enabled is rejected at build time because the font
-  table has no backing store.
+- With `CONFIG_ESP_LVGL_ADAPTER_ENABLE_FS` disabled, the resource count is
+  zero and the adapter accepts no image bindings. Mapped fonts are also
+  unavailable.
+- With `CONFIG_ESP_LVGL_ADAPTER_ENABLE_FS` enabled, the app core
+  binds all seven theme roles from one mapped `font.mtf` via the MTFont
+  component. The LVGL worker shares one PSRAM workspace and one cache across
+  sizes. `CONFIG_APP_MANAGER_MTFONT_CACHE_SLOTS` defaults to 128 entries.
+  `CONFIG_APP_MANAGER_MTFONT_CACHE_KIB` defaults to 128 KiB of A8 pixels
+  including row padding. Metadata and allocator overhead are additional.
+  A zero pixel budget uses LVGL's temporary draw buffer.
+- The adapter detaches and resets the theme before releasing fonts. If a
+  bitmap is still in use, the store and mapping survive until teardown retries.
 - A non-NULL `font_sizes` array must contain exactly `APP_THEME_FONT_MAX`
-  entries on every build, including builds without FreeType support.
+  entries on every build.
 - `linker.lf` retains the single `.app_manager_apps` App descriptor section.
 
 ## Product Policy and Display Port

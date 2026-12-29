@@ -31,6 +31,8 @@ esp_err_t mmap_assets_new(const mmap_assets_config_t *config,
                           mmap_assets_handle_t *ret_item);
 /** @brief Release a fake resource-assets mapping. */
 esp_err_t mmap_assets_del(mmap_assets_handle_t handle);
+/** @brief Return one fake asset name. */
+const char *mmap_assets_get_name(mmap_assets_handle_t handle, int index);
 /** @brief Return one fake asset memory pointer. */
 const uint8_t *mmap_assets_get_mem(mmap_assets_handle_t handle, int index);
 /** @brief Return one fake asset size. */

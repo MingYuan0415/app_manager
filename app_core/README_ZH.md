@@ -27,10 +27,14 @@
 ## 配置与依赖
 
 - `idf_component.yml`：`idf: ">=5.0"`、`espressif/esp_lvgl_adapter: "0.8.0~1"`。
-- CMake：`REQUIRES app_theme bsp lvgl__lvgl esp_common`；`PRIV_REQUIRES espressif__esp_lvgl_adapter esp_lcd esp_driver_gpio mt_log nvs_flash nv_storage esp_timer freertos heap esp_mmap_assets`。
+- CMake：`REQUIRES app_theme bsp lvgl__lvgl esp_common`；`PRIV_REQUIRES espressif__esp_lvgl_adapter esp_lcd esp_driver_gpio mt_log nvs_flash nv_storage esp_timer freertos heap esp_mmap_assets mtfont`。
 - 产品容量与行为由 `Kconfig` 中的 `CONFIG_APP_MANAGER_*` 符号决定；装配由 `main` 通过 `app_manager_config_t` 提供。
-- 关闭 `CONFIG_ESP_LVGL_ADAPTER_ENABLE_FS` 时，生成的资源计数为 0，且不得提供图像绑定；只有在 FreeType 同时关闭时，适配器才能在没有 mmap 资源文件系统的情况下初始化。FS 关闭而 FreeType 开启时，字体表没有后端存储，构建阶段会拒绝该配置。
-- 非 NULL 的 `font_sizes` 数组在包括无 FreeType 支持的所有构建中都必须恰好包含 `APP_THEME_FONT_MAX` 项。
+- 关闭 `CONFIG_ESP_LVGL_ADAPTER_ENABLE_FS` 时，资源计数为 0，适配器不接受图像绑定。映射字体也不可用。
+- 启用 `CONFIG_ESP_LVGL_ADAPTER_ENABLE_FS` 时，应用管理器通过 MTFont 组件将七档主题角色绑定到同一个映射文件 `font.mtf`。LVGL 工作线程在各字号间共享一个 PSRAM 工作区和一份缓存。
+  `CONFIG_APP_MANAGER_MTFONT_CACHE_SLOTS` 默认为 128 个缓存槽。
+  `CONFIG_APP_MANAGER_MTFONT_CACHE_KIB` 默认为 128 KiB，包含 A8 像素及行填充，元数据和分配器开销另计。像素预算设为零时使用 LVGL 的临时绘制缓冲区。
+- 适配器先解除并重置主题，再释放字体。如果还有位图正在绘制，缓存和资源映射会保留到下一次清理。
+- 所有构建中，非 NULL 的 `font_sizes` 数组必须恰好包含 `APP_THEME_FONT_MAX` 项。
 - `linker.lf` 保留唯一的 `.app_manager_apps` App descriptor 段。
 
 ## 产品策略与显示端口

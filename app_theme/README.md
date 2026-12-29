@@ -42,14 +42,13 @@ The opaque `*_TINT` variants supply selected and status backgrounds.
   in the per-target `dependencies.lock.<target>`, and the local theme copy
   checks the version at compile time.
 - CMake: `REQUIRES lvgl__lvgl`.
-- `resource_manifest.cmake` registers `assets/font.ttf` and the `0x57D0`
-  charging icon (`assets/charging.svg`). The icon uses a 96-unit design box
-  with `FIT`, yielding 96 × 96 px on S3 and 83 × 83 px on P4. The assembly
-  layer loads the font and binds it to the font roles.
-- `assets/font.ttf` is the unmodified Alibaba PuHuiTi 3.55 Regular font,
-  copyright Alibaba (China) Co., Ltd. It is used under the Alibaba PuHuiTi 3.0
-  legal notice reproduced in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md);
-  keep the embedded copyright notice intact when updating the asset.
+- `resource_manifest.cmake` registers [MicroTech Sans SC](assets/font.mtf) and
+  the charging icon (`0x57D0`, `assets/charging.svg`). The icon uses a 96-unit
+  design box with `FIT`, yielding 96 × 96 px on S3 and 83 × 83 px on P4.
+- The seven theme roles share one MTF1 pack derived from Noto Sans SC 2.04
+  at weight 400. Its [coverage](font-ranges.txt) spans 28,123 Unicode code
+  points. The pack embeds the [copyright notice and OFL 1.1](font-OFL.txt).
+  [Third-party notices](THIRD_PARTY_NOTICES.md) identify the source and changes.
 - Built-in LVGL themes are disabled in `sdkconfig.defaults`. `src/app_theme_lvgl.c`
   compiles the project-owned `src/lv_theme_default_local.inc` copy of the pinned
   LVGL 9.6 default theme with a theme-only widget mask, so widget Kconfig options
@@ -58,6 +57,19 @@ The opaque `*_TINT` variants supply selected and status backgrounds.
 - `src/lv_theme_default_local.inc` is derived from LVGL's MIT-licensed default
   theme; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the upstream
   notice.
+
+## Rebuilding the font
+
+Only font maintainers need the [MTFont host tools](https://github.com/MingYuan0415/mtfont).
+Run these commands from the MTFont checkout with `SOURCE` set to the original
+variable font and `THEME` set to the absolute path of this component.
+
+```sh
+python -m mtfont build "$SOURCE" --weight 400 --grid 320 \
+  --ranges "$(cat "$THEME/font-ranges.txt")" --notice "$THEME/font-OFL.txt" \
+  -o "$THEME/assets/font.mtf"
+python -m mtfont verify "$THEME/assets/font.mtf"
+```
 
 ## Test Boundary
 

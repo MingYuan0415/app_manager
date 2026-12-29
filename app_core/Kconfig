@@ -79,6 +79,23 @@ config APP_MANAGER_LVGL_PPA_ACCEL
         The adapter handles small or unsupported operations in software.
         Disable to measure the software path at the same buffer height.
 
+config APP_MANAGER_MTFONT_CACHE_SLOTS
+    int "Maximum cached MTFont bitmaps"
+    range 1 1024
+    default 128
+    help
+        All theme sizes share these bitmap descriptors in PSRAM. A glyph
+        in use by a draw operation stays pinned until LVGL releases it.
+
+config APP_MANAGER_MTFONT_CACHE_KIB
+    int "MTFont bitmap cache budget in KiB"
+    range 0 2048
+    default 128
+    help
+        A8 pixels and row padding count toward this limit. Slot descriptors
+        and the raster workspace are separate. Zero uses only the transient
+        LVGL draw buffer.
+
 config APP_MANAGER_LVGL_WORKER_STACK_SIZE
     int
     range 8192 32768
@@ -86,8 +103,8 @@ config APP_MANAGER_LVGL_WORKER_STACK_SIZE
     default 8192
     help
         Stack size of the esp_lvgl_adapter worker. Synchronous LVGL drawing
-        executes FreeType rendering on this PSRAM-backed task, so LV_OS_NONE
-        retains the conservative 32 KiB font-rendering budget.
+        runs on this PSRAM-backed task under LV_OS_NONE. The MTFont outline
+        and raster workspaces are allocated separately.
 
 choice APP_MANAGER_LVGL_WORKER_AFFINITY
     prompt "LVGL worker core affinity"

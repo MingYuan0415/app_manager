@@ -131,23 +131,6 @@ typedef struct esp_lv_adapter_fs_config
 } fs_cfg_t;
 
 typedef void *esp_lv_fs_handle_t;
-typedef void *esp_lv_adapter_ft_font_handle_t;
-
-/** @brief FreeType font styles used by the fixture. */
-typedef enum
-{
-    ESP_LV_ADAPTER_FT_FONT_STYLE_NORMAL = 0,
-} esp_lv_adapter_ft_font_style_t;
-
-/** @brief Font resource configuration. */
-typedef struct esp_lv_adapter_ft_font_config
-{
-    const char *name;
-    uint16_t size;
-    esp_lv_adapter_ft_font_style_t style;
-    const void *mem;
-    size_t mem_size;
-} esp_lv_adapter_ft_font_config_t;
 
 /** @brief Initialize the fake LVGL adapter. */
 esp_err_t esp_lv_adapter_init(const esp_lv_adapter_config_t *config);
@@ -179,16 +162,6 @@ lv_indev_t *esp_lv_adapter_register_touch(
 /** @brief Mount fake resource assets. */
 esp_err_t esp_lv_adapter_fs_mount(const fs_cfg_t *config,
                                   esp_lv_fs_handle_t *ret_handle);
-/** @brief Initialize a fake FreeType font. */
-esp_err_t esp_lv_adapter_ft_font_init(
-    const esp_lv_adapter_ft_font_config_t *config,
-    esp_lv_adapter_ft_font_handle_t *handle);
-/** @brief Return a fake FreeType font handle. */
-const lv_font_t *esp_lv_adapter_ft_font_get(
-    esp_lv_adapter_ft_font_handle_t handle);
-/** @brief Release a fake FreeType font. */
-esp_err_t esp_lv_adapter_ft_font_deinit(
-    esp_lv_adapter_ft_font_handle_t handle);
 /** @brief Install fake bitmap callbacks. */
 esp_err_t esp_lv_adapter_set_draw_bitmap_callbacks(
     lv_display_t *display,

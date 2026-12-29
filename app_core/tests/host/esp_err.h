@@ -14,6 +14,7 @@ typedef int esp_err_t;
 #define ESP_ERR_NOT_FOUND     -6
 #define ESP_ERR_TIMEOUT       -7
 #define ESP_ERR_INVALID_SIZE  -8
+#define ESP_ERR_INVALID_RESPONSE -9
 
 /** @brief Minimal host stand-in for the IDF error-name helper. */
 static inline const char *esp_err_to_name(esp_err_t error)

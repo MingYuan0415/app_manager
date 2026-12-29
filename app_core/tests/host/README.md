@@ -12,9 +12,11 @@ navigation pool (`CONFIG_APP_MANAGER_NAV_COMMAND_CAPACITY`, product baseline 8),
 value-copy semantics, callback reentrancy, both timeout paths,
 seven-stage lifecycle order, new intent delivery, resident eviction, detached cleanup,
 Screen rollback, suspend/resume, and retryable PAUSE/STOP failures. The adapter test
-enables its filesystem and FreeType paths and injects failures at every initialization and
-cleanup boundary to verify reverse rollback and retry behavior. The control suite also
-injects activity at the standby boundary to ensure an accepted wake request cannot be
+exercises mapped resource setup and
+font startup/teardown rollback with mocks, and injects failures at every initialization and
+cleanup boundary to verify reverse rollback and retry behavior. `test_mtfont.c`
+separately checks file lookup, binding, partial publication, pinned cache, release
+and retry. The control suite also injects activity at the standby boundary to ensure an accepted wake request cannot be
 overwritten by generation setup. It verifies that startup input/PM admission stays closed,
 brightness operations execute through the UI dispatcher, and a failed suspend rollback
 restarts the inactivity epoch instead of retrying every poll tick. Screen-off brightness

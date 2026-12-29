@@ -47,11 +47,8 @@
     #define APP_ADAPTER_COLOR_FORMAT_NAME "RGB565"
 #endif
 
-#if CONFIG_ESP_LVGL_ADAPTER_ENABLE_FREETYPE && !CONFIG_ESP_LVGL_ADAPTER_ENABLE_FS
-    #error "App manager FreeType integration requires the LVGL adapter filesystem"
-#endif
-
 #if CONFIG_ESP_LVGL_ADAPTER_ENABLE_FS
+    #include "app_manager_mtfont.h"
     #include "esp_mmap_assets.h"
 
     #define APP_RESOURCE_PARTITION_LABEL "res"
@@ -185,22 +182,6 @@ static esp_err_t _app_adapter_draw_bitmap(lv_display_t *display,
     return _app_adapter_submit_bitmap(display, panel, x_start, y_start,
                                       x_end, y_end, color_map);
 }
-
-#if CONFIG_ESP_LVGL_ADAPTER_ENABLE_FREETYPE
-static const app_theme_font_id_t s_font_ids[] =
-{
-    APP_THEME_FONT_BODY,
-    APP_THEME_FONT_SMALL,
-    APP_THEME_FONT_HEAD,
-    APP_THEME_FONT_BIGL,
-    APP_THEME_FONT_HUGE,
-    APP_THEME_FONT_TITLE,
-    APP_THEME_FONT_DISPLAY,
-};
-static esp_lv_adapter_ft_font_handle_t s_font_handles[
-    sizeof(s_font_ids) / sizeof(s_font_ids[0])];
-static size_t s_font_handle_count;
-#endif
 
 static void IRAM_ATTR _app_adapter_touch_interrupt(esp_lcd_touch_handle_t touch,
         void *user_ctx)
@@ -786,67 +767,6 @@ static esp_err_t _app_adapter_initialize_images(
 }
 #endif
 
-#if CONFIG_ESP_LVGL_ADAPTER_ENABLE_FREETYPE
-static esp_err_t _app_adapter_load_fonts(char drive_letter,
-        const uint16_t *font_sizes,
-        size_t font_count)
-{
-    if (font_sizes == NULL ||
-            font_count != sizeof(s_font_ids) / sizeof(s_font_ids[0]))
-    {
-        return ESP_ERR_INVALID_ARG;
-    }
-
-#if CONFIG_ESP_LVGL_ADAPTER_ENABLE_FS
-    if (drive_letter == 0)
-    {
-        return ESP_ERR_INVALID_ARG;
-    }
-
-    const char font_path[] =
-    {
-        drive_letter, ':', 'f', 'o', 'n', 't', '.', 't', 't', 'f', '\0'
-    };
-
-    for (size_t i = 0; i < font_count; i++)
-    {
-        const esp_lv_adapter_ft_font_config_t font_config =
-        {
-            .name = font_path,
-            .size = font_sizes[i],
-            .style = ESP_LV_ADAPTER_FT_FONT_STYLE_NORMAL,
-            .mem = NULL,
-            .mem_size = 0,
-        };
-        esp_lv_adapter_ft_font_handle_t handle = NULL;
-        esp_err_t result = esp_lv_adapter_ft_font_init(&font_config, &handle);
-        if (result != ESP_OK)
-        {
-            return result;
-        }
-        s_font_handles[i] = handle;
-        s_font_handle_count = i + 1;
-        const lv_font_t *font = esp_lv_adapter_ft_font_get(handle);
-        if (font == NULL)
-        {
-            return ESP_FAIL;
-        }
-        result = app_theme_set_font(s_font_ids[i], font);
-        if (result != ESP_OK)
-        {
-            return result;
-        }
-    }
-#else
-    (void)drive_letter;
-    (void)font_sizes;
-    (void)font_count;
-    return ESP_ERR_NOT_SUPPORTED;
-#endif
-    return ESP_OK;
-}
-#endif
-
 /* Publish each completed step before starting the next so partial startup
  * can use the same teardown as normal shutdown. */
 static esp_err_t _app_adapter_runtime_init_on_ui(void *arg)
@@ -1094,40 +1014,6 @@ static void _app_adapter_cleanup_theme(void)
     }
 }
 
-static esp_err_t _app_adapter_cleanup_fonts(void)
-{
-    esp_err_t result = ESP_OK;
-#if CONFIG_ESP_LVGL_ADAPTER_ENABLE_FREETYPE
-    if (s_font_handle_count > 0)
-    {
-        result = esp_lv_adapter_lock(-1);
-        if (result != ESP_OK)
-        {
-            return result;
-        }
-
-        /* File-backed faces must close while the adapter VFS is mounted. */
-        while (s_font_handle_count > 0)
-        {
-            size_t index = s_font_handle_count - 1;
-            result = esp_lv_adapter_ft_font_deinit(s_font_handles[index]);
-            if (result != ESP_OK)
-            {
-                break;
-            }
-            s_font_handles[index] = NULL;
-            s_font_handle_count = index;
-        }
-        esp_lv_adapter_unlock();
-        if (result != ESP_OK)
-        {
-            return result;
-        }
-    }
-#endif
-    return result;
-}
-
 static void _app_adapter_clear_lvgl_runtime(void)
 {
     s_adapter_ready = false;
@@ -1216,7 +1102,9 @@ static esp_err_t _app_adapter_cleanup(void)
     if (result == ESP_OK)
     {
         _app_adapter_cleanup_theme();
-        result = _app_adapter_cleanup_fonts();
+#if CONFIG_ESP_LVGL_ADAPTER_ENABLE_FS
+        result = app_manager_mtfont_release();
+#endif
     }
     if (result == ESP_OK)
     {
@@ -1243,10 +1131,7 @@ static bool _app_adapter_config_valid(const app_manager_config_t *config)
                            (config->image_resource_count == 0U ||
                             config->image_resources != NULL);
 #else
-    /* Without the mmap filesystem the generated resource count is zero and no
-     * image binding can be resolved. Non-FS builds require FreeType disabled:
-     * enabling FreeType without FS is rejected by the compile-time guard at
-     * the top of this file, and the non-FS font loader has no backing store. */
+    /* Without the mmap filesystem there are no image or font assets. */
     bool resources_valid = config != NULL &&
                            config->resource_file_count == 0U &&
                            config->image_resource_count == 0U;
@@ -1470,9 +1355,6 @@ static void _app_adapter_reset_runtime(void)
                           memory_order_release);
     atomic_store_explicit(&s_refresh_capture_error, ESP_OK,
                           memory_order_release);
-#if CONFIG_ESP_LVGL_ADAPTER_ENABLE_FREETYPE
-    s_font_handle_count = 0;
-#endif
 }
 
 static void _app_adapter_round_area(lv_area_t *area, void *context)
@@ -1631,8 +1513,6 @@ static esp_err_t _app_adapter_initialize_resources(
     {
         result = _app_adapter_initialize_images(config);
     }
-#endif
-#if CONFIG_ESP_LVGL_ADAPTER_ENABLE_FREETYPE
     if (result == ESP_OK)
     {
         static const uint16_t default_font_sizes[] = APP_THEME_FONT_SIZES;
@@ -1641,9 +1521,10 @@ static esp_err_t _app_adapter_initialize_resources(
         size_t font_count = config->font_sizes != NULL ?
                             config->font_count :
                             sizeof(default_font_sizes) / sizeof(default_font_sizes[0]);
-        result = _app_adapter_load_fonts(config->res_fs_letter,
-                                         font_sizes, font_count);
+        result = app_manager_mtfont_load(s_resource_assets, font_sizes, font_count);
     }
+#else
+    (void)config;
 #endif
     return result;
 }

@@ -54,6 +54,13 @@ function(add_host_test name target)
     endif()
 endfunction()
 
+add_executable(test_mtfont
+    test_mtfont.c
+    "${APP_CORE_DIR}/src/app_manager_mtfont.c"
+)
+configure_host_test(test_mtfont)
+add_host_test(mtfont test_mtfont)
+
 add_executable(test_mailbox
     test_mailbox.c
     "${APP_CORE_DIR}/src/app_manager_mailbox.c"
@@ -146,6 +153,7 @@ function(add_adapter_test name target buffer_height diagnostics os_none)
         power_menu_stub.c
         control_center_stub.c
         charging_stub.c
+        "${APP_CORE_DIR}/src/app_manager_mtfont.c"
         "${APP_CORE_DIR}/src/app_manager_lvgl_adapter.c"
     )
     if(NOT diagnostics)
@@ -156,7 +164,6 @@ function(add_adapter_test name target buffer_height diagnostics os_none)
     configure_host_test(${target})
     target_compile_definitions(${target} PRIVATE
         CONFIG_ESP_LVGL_ADAPTER_ENABLE_FS=1
-        CONFIG_ESP_LVGL_ADAPTER_ENABLE_FREETYPE=1
         CONFIG_APP_MANAGER_DISPLAY_DIAGNOSTICS=${diagnostics}
         CONFIG_APP_MANAGER_LVGL_PARTIAL_BUFFER_HEIGHT=${buffer_height}
         CONFIG_APP_MANAGER_LVGL_WORKER_STACK_SIZE=${worker_stack_size}
