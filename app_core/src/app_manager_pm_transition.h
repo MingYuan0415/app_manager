@@ -36,6 +36,9 @@ bool app_manager_control_standby_generation_begin(void);
 /** @brief Invalidate the current standby epoch before display recovery. */
 void app_manager_control_standby_generation_abort(void);
 
+/** @brief Finish or retry standby recovery before leaving the standby state. */
+esp_err_t app_manager_control_finish_standby(void);
+
 /**
  * @brief Commit the display hardware to its canonical sleep state.
  * @return ESP_OK on success, otherwise a retryable transition error.

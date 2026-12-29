@@ -10,5 +10,7 @@
 /** @brief NVS key storing the standby delay. */
 #define NVS_KEY_STANDBY_TIMEOUT "pm_stby_dly"
 #define NVS_KEY_KEYMAP          "keymap"
+#define NVS_KEY_HAPTICS         "haptics"
+#define NVS_KEY_MOTION          "motion"
 
 #endif /* __APP_MANAGER_PERSISTENCE_H__ */

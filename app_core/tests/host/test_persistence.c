@@ -15,6 +15,8 @@ static const char *const s_expected_keys[] =
     "pm_timeout",
     "pm_stby_dly",
     "keymap",
+    "haptics",
+    "motion",
 };
 static bool s_present[sizeof(s_expected_keys) / sizeof(s_expected_keys[0])];
 static size_t s_erase_calls;

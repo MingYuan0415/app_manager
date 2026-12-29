@@ -55,6 +55,11 @@ int32_t s_off_timeout_ms = APP_CONTROL_DEFAULT_OFF_MS;
 int32_t s_standby_timeout_ms = APP_CONTROL_DEFAULT_STANDBY_MS;
 bool s_standby_now_requested;
 uint8_t s_brightness = UINT8_MAX;
+app_manager_haptic_output_t s_haptic_output;
+atomic_uchar s_haptics;
+app_manager_pm_callbacks_t s_pm_callbacks;
+atomic_uchar s_motion_flags;
+atomic_bool s_background_wake;
 atomic_int s_lifecycle_state = CONTROL_UNINITIALIZED;
 atomic_uint s_active_accesses;
 atomic_bool s_wake_pending;
@@ -273,6 +278,22 @@ static bool _control_create_primitives(void)
 
 static void _control_load_settings(void)
 {
+    uint8_t haptics;
+    if (!s_haptic_output || nv_storage_get_u8(NVS_KEY_HAPTICS, &haptics) != ESP_OK ||
+            haptics > (HAPTIC_ENABLED | HAPTIC_STRENGTH) || !(haptics & HAPTIC_STRENGTH))
+    {
+        haptics = HAPTIC_ENABLED | 2U;
+    }
+    atomic_store(&s_haptics, haptics);
+
+    uint8_t motion;
+    if (!s_pm_callbacks.take_motion || nv_storage_get_u8(NVS_KEY_MOTION, &motion) != ESP_OK ||
+            motion > (MOTION_RAISE | MOTION_FLIP))
+    {
+        motion = MOTION_RAISE;
+    }
+    atomic_store(&s_motion_flags, motion);
+    atomic_store(&s_background_wake, false);
     s_dim_timeout_ms = APP_CONTROL_DEFAULT_DIM_MS;
     s_off_timeout_ms = APP_CONTROL_DEFAULT_OFF_MS;
     s_standby_timeout_ms = APP_CONTROL_DEFAULT_STANDBY_MS;
@@ -414,6 +435,8 @@ esp_err_t app_manager_control_init(const app_manager_config_t *config)
         return ESP_ERR_NO_MEM;
     }
 
+    s_haptic_output = config->haptic_output;
+    s_pm_callbacks = config->pm_callbacks;
     _control_load_settings();
     app_manager_keymap_init(&config->key_action_ops, config->device_info.ai_key);
     app_manager_keymap_load();
@@ -589,6 +612,11 @@ static void _control_clear_runtime(void)
     atomic_fetch_add(&s_touch_generation, 1U);
     _app_manager_control_clear_brightness_preview();
     app_manager_keymap_deinit();
+    s_haptic_output = NULL;
+    s_pm_callbacks = (app_manager_pm_callbacks_t)
+    {
+        0
+    };
     s_power_wake_click_pending = false;
     s_power_long_press_seen = false;
     s_power_long_press_sleep_pending = false;

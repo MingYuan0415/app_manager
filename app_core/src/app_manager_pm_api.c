@@ -318,9 +318,132 @@ uint32_t app_manager_control_standby_generation_for_test(void)
 }
 #endif
 
+static esp_err_t _save_preference(const char *key, atomic_uchar *setting, uint8_t value)
+{
+    xSemaphoreTake(s_state_lock, portMAX_DELAY);
+    esp_err_t result = ESP_OK;
+    if (value != atomic_load(setting))
+    {
+        const control_command_t command =
+        {
+            .type = CONTROL_SAVE_PREFERENCE,
+            .data.preference = {.key = key, .value = value},
+        };
+        result = app_manager_control_post(command);
+        if (result == ESP_OK)
+        {
+            atomic_store(setting, value);
+        }
+    }
+    xSemaphoreGive(s_state_lock);
+    return result;
+}
+
+esp_err_t app_manager_motion_get(bool *raise, bool *flip)
+{
+    if (!app_manager_control_access_begin())
+    {
+        return ESP_ERR_INVALID_STATE;
+    }
+    const bool supported = s_pm_callbacks.take_motion != NULL;
+    const uint8_t value = atomic_load(&s_motion_flags);
+    if (raise)
+    {
+        *raise = supported && (value & MOTION_RAISE);
+    }
+    if (flip)
+    {
+        *flip = supported && (value & MOTION_FLIP);
+    }
+    app_manager_control_access_end();
+    return supported ? ESP_OK : ESP_ERR_NOT_SUPPORTED;
+}
+
+esp_err_t app_manager_motion_set(bool raise, bool flip)
+{
+    if (!app_manager_control_access_begin())
+    {
+        return ESP_ERR_INVALID_STATE;
+    }
+    const uint8_t value = (raise ? MOTION_RAISE : 0) | (flip ? MOTION_FLIP : 0);
+    const esp_err_t result = s_pm_callbacks.take_motion ?
+                             _save_preference(NVS_KEY_MOTION, &s_motion_flags, value) :
+                             ESP_ERR_NOT_SUPPORTED;
+    app_manager_control_access_end();
+    return result;
+}
+
+esp_err_t app_manager_haptics_get(bool *enabled, uint8_t *strength)
+{
+    if (!app_manager_control_access_begin())
+    {
+        return ESP_ERR_INVALID_STATE;
+    }
+    const bool supported = s_haptic_output != NULL;
+    const uint8_t value = atomic_load(&s_haptics);
+    if (enabled)
+    {
+        *enabled = supported && (value & HAPTIC_ENABLED);
+    }
+    if (strength)
+    {
+        *strength = value & HAPTIC_STRENGTH;
+    }
+    app_manager_control_access_end();
+    return supported ? ESP_OK : ESP_ERR_NOT_SUPPORTED;
+}
+
+esp_err_t app_manager_haptics_set(bool enabled, uint8_t strength)
+{
+    if (strength < 1 || strength > 3)
+    {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!app_manager_control_access_begin())
+    {
+        return ESP_ERR_INVALID_STATE;
+    }
+    esp_err_t result = ESP_ERR_NOT_SUPPORTED;
+    if (s_haptic_output)
+    {
+        const uint8_t value = strength | (enabled ? HAPTIC_ENABLED : 0);
+        result = _save_preference(NVS_KEY_HAPTICS, &s_haptics, value);
+        if (result == ESP_OK)
+        {
+            s_haptic_output(enabled ? APP_MANAGER_HAPTIC_CONFIRM : APP_MANAGER_HAPTIC_STOP, strength);
+        }
+    }
+    app_manager_control_access_end();
+    return result;
+}
+
+void app_manager_haptics_play(app_manager_haptic_t effect)
+{
+    if (app_manager_control_access_begin())
+    {
+        const uint8_t value = atomic_load(&s_haptics);
+        if (s_haptic_output && (value & HAPTIC_ENABLED))
+        {
+            s_haptic_output(effect, value & HAPTIC_STRENGTH);
+        }
+        app_manager_control_access_end();
+    }
+}
+
 esp_err_t app_manager_pm_notify_system_wake(void)
 {
     return app_manager_pm_notify_user_activity();
+}
+
+esp_err_t app_manager_pm_notify_background_wake(void)
+{
+    if (!app_manager_control_access_begin())
+    {
+        return ESP_ERR_INVALID_STATE;
+    }
+    atomic_store(&s_background_wake, true);
+    app_manager_control_access_end();
+    return ESP_OK;
 }
 
 esp_err_t app_manager_pm_request_screen_off(void)

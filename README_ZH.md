@@ -710,7 +710,7 @@ typed ops 的 `pause` 和 `stop` 直接返回 `esp_err_t`；未提供的回调�
 
 Mosaico 只将 AI 键映射到逻辑 HOME，默认单击、双击、长按分别对应
 `HOME_DEFAULT`、`TASK_SWITCHER`、`POWER_MENU`。息屏后首次按 AI 只唤醒屏幕。
-硬件 POWER 不参与软件绑定和事件注入。该产品未启用 CPU 待机。
+硬件 POWER 不参与软件绑定和事件注入。该产品支持 CPU 待机。后台唤醒时保持熄屏并重新计算待机延时。启用抬腕亮屏后，确认抬腕即可唤醒显示。
 
 `HOME_DEFAULT` 是情境相关的 HOME 单击动作：任务切换器可见时提交
 `APP_MANAGER_NAV_SYSTEM_TASK_SWITCHER_SHOW` 切换关闭（任务切换器位于被覆盖的控制中心

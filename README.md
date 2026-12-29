@@ -913,8 +913,9 @@ for single, double and long presses. POWER defaults to `SCREEN_TOGGLE`,
 Mosaico maps the AI key to logical HOME. Its single, double and long
 presses default to `HOME_DEFAULT`, `TASK_SWITCHER` and `POWER_MENU`.
 The first AI press after screen off only wakes the display. Hardware
-POWER is excluded from key bindings and injection. CPU standby is disabled
-on this product.
+POWER is excluded from key bindings and injection. The product supports
+CPU standby. Background wakes return to screen-off and restart the standby
+delay. A confirmed wrist raise wakes the display when enabled.
 
 `HOME_DEFAULT` is the contextual HOME single action: when the task switcher is visible it submits
 `APP_MANAGER_NAV_SYSTEM_TASK_SWITCHER_SHOW` to toggle it closed (the switcher

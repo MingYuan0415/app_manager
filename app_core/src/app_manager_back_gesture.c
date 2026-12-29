@@ -257,6 +257,19 @@ static bool _back_gesture_environment_available(void)
            !app_manager_is_transitioning();
 }
 
+static bool _back_gesture_target_is_modal(lv_obj_t *target)
+{
+    while (target)
+    {
+        if (lv_obj_get_user_flag(target, 1U))
+        {
+            return true;
+        }
+        target = lv_obj_get_parent(target);
+    }
+    return false;
+}
+
 /**
  * @brief Check whether a modal sheet owns the point below the edge gesture.
  *
@@ -273,16 +286,7 @@ static bool _back_gesture_modal_sheet_in_layer(lv_obj_t *layer,
         return false;
     }
     lv_point_t hit = *point;
-    lv_obj_t *target = lv_indev_search_obj(layer, &hit);
-    while (target != NULL)
-    {
-        if (lv_obj_get_user_flag(target, 1U))
-        {
-            return true;
-        }
-        target = lv_obj_get_parent(target);
-    }
-    return false;
+    return _back_gesture_target_is_modal(lv_indev_search_obj(layer, &hit));
 }
 
 static bool _back_gesture_modal_sheet_at(const lv_point_t *point)
@@ -842,6 +846,23 @@ static void _back_gesture_read_cb(lv_indev_t *indev, lv_indev_data_t *data)
     }
 }
 
+/* The input device emits CLICKED only after its scroll and release checks.
+ * Limit feedback to controls, since LVGL also considers bare containers clickable. */
+static void _control_feedback(void)
+{
+    lv_obj_t *target = lv_indev_get_active_obj();
+    if (!target ||
+            lv_obj_has_state(target, LV_STATE_DISABLED) ||
+            lv_obj_get_user_flag(target, APP_MANAGER_USER_FLAG_HAPTIC_CUSTOM) ||
+            (!lv_obj_has_class(target, &lv_button_class) &&
+             !lv_obj_has_class(target, &lv_switch_class)))
+    {
+        return;
+    }
+    app_manager_haptics_play(_back_gesture_target_is_modal(target) ?
+                             APP_MANAGER_HAPTIC_CONFIRM : APP_MANAGER_HAPTIC_TAP);
+}
+
 static void _back_gesture_indev_event(lv_event_t *event)
 {
     const lv_event_code_t code = lv_event_get_code(event);
@@ -856,6 +877,11 @@ static void _back_gesture_indev_event(lv_event_t *event)
                                     code == LV_EVENT_LONG_PRESSED_REPEAT))
     {
         lv_indev_stop_processing(s_gesture.touch);
+        return;
+    }
+    if (code == LV_EVENT_CLICKED)
+    {
+        _control_feedback();
         return;
     }
     if (code != LV_EVENT_INDEV_RESET || s_gesture.cancelling)

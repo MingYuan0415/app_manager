@@ -15,10 +15,12 @@
 - 查询：`app_manager_is_actived()`、`app_manager_get_active_app_id()`、`app_page_is_actived()`、`app_manager_is_page_present()`、`app_manager_is_all_closed()`、`app_manager_get_running_apps()`、`app_manager_get_recent_tasks()`、`app_manager_is_transitioning()`。
 - 系统表面：`app_manager_control_center_show()` / `app_manager_control_center_hide()` / `app_manager_control_center_is_visible()` / `app_manager_control_center_set_enabled()` / `app_manager_control_center_is_enabled()`。任务切换器由导航系统命令驱动，其 `show()` / `is_visible()` 只存在于 `src/app_manager_task_switcher.h`。
 - 边缘返回：`app_manager_back_gesture_set_enabled()` / `app_manager_back_gesture_is_enabled()`。
+- 马达反馈：`app_manager_haptics_get()` / `app_manager_haptics_set()` / `app_manager_haptics_play()`；偏好默认开启、强度为 3 档中的第 2 档，无马达时 get 返回 `ESP_ERR_NOT_SUPPORTED`。
+- 动作：`app_manager_motion_get()` / `app_manager_motion_set()` 读写独立保存的腕部唤醒（默认开启）与翻转（默认关闭）偏好。
 - `app_manager_level_editor_open_async()` 在当前界面上打开系统音量或亮度调节页。返回时回到原入口。
 - 页面上下文访问器：`app_manager_this_page_memory()` / `app_manager_this_page_userdata()` / `app_manager_this_page_screen()` / `app_manager_this_page_arguments()` / `app_manager_this_page_report_cleanup_error()`。
 - Screen 控制：`app_manager_screen_suspend()` / `app_manager_screen_resume()` / `app_manager_screen_is_suspended()`、`app_manager_display_commit_initial()`、`app_manager_startup_commit()`、`app_manager_screen_set_brightness()` / `app_manager_screen_set_brightness_temp()` / `app_manager_screen_get_brightness()`、`app_manager_factory_reset_persisted_state()`。
-- 输入与 PM：`app_manager_input_inject()`，以及 `app_manager_pm_*` 请求、通知、状态、超时/待机延迟、待机能力查询与 standby commit 钩子。
+- 输入与 PM：`app_manager_input_inject()`，以及 `app_manager_pm_*` 请求、通知（含后台唤醒）、状态、超时/待机延迟、待机能力查询与 standby commit 钩子。
 - Registry：`app_manager_builtin_discover()` / `app_manager_builtin_list_open()` / `app_manager_builtin_list_get_next()` / `app_manager_builtin_has_app()`；导出宏 `APP_MANAGER_APP_EXPORT` / `APP_MANAGER_APP_EXPORT_META` / `APP_MANAGER_APP_EXPORT_META_CARD`。
 - UI 与资源：`app_manager_ui_post()` / `app_manager_ui_call()` / `app_manager_get_ui_dispatch_fn()`、`app_manager_get_font()`、`app_manager_get_image()` 和 `app_manager_get_sized_image()`。后者按设计尺寸选取原尺寸资源，未命中时回退到主图。
 
@@ -41,7 +43,7 @@
 
 Mosaico 的 AI 键映射到逻辑 HOME。单击执行与当前页面相关的 `HOME_DEFAULT`，
 双击打开最近任务，长按打开电源菜单。息屏时第一次按 AI 只唤醒屏幕。
-硬件 POWER 不参与软件绑定和事件注入。该产品未启用 CPU 待机。
+硬件 POWER 不参与软件绑定和事件注入。后台唤醒通知在不点亮显示的情况下完成一次待机周期。Mosaico 支持待机。
 
 显示端口的 `x_alignment` 决定 LVGL 局部刷新区域的水平对齐粒度。
 CO5300 将刷新区域向两侧扩展到 4 像素边界。

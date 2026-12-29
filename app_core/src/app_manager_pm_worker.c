@@ -1,7 +1,6 @@
 #define DBG_TAG "app_control"
-#ifndef HOST_TEST
-    #include "mt_log.h"
-#else
+#include "mt_log.h"
+#ifdef HOST_TEST
     #include "host_control_port.h"
 #endif
 
@@ -292,6 +291,13 @@ static esp_err_t _control_execute(const control_command_t *command)
     case CONTROL_SAVE_KEYMAP:
         result = app_manager_keymap_save();
         break;
+    case CONTROL_SAVE_PREFERENCE:
+        result = nv_storage_set_u8(command->data.preference.key, command->data.preference.value);
+        if (result != ESP_OK)
+        {
+            LOG_W("preference %s save failed: %d", command->data.preference.key, (int)result);
+        }
+        break;
     case CONTROL_POWER_PREPARE:
         atomic_store(&s_power_prepared, command->data.power_sequence);
         result = ESP_OK;
@@ -553,8 +559,25 @@ static void _control_poll_pm(void)
     int64_t now = esp_timer_get_time();
     int64_t idle_ms = (now - s_last_activity_us) / 1000;
 
+    if (atomic_exchange(&s_background_wake, false) &&
+            (s_state == APP_MANAGER_PM_STANDBY || s_state == APP_MANAGER_PM_STANDBY_PREPARING))
+    {
+        if (app_manager_control_finish_standby() != ESP_OK)
+        {
+            atomic_store(&s_background_wake, true);
+            return;
+        }
+        s_screen_off_us = esp_timer_get_time();
+        app_manager_control_state_set(APP_MANAGER_PM_SCREEN_OFF);
+    }
+    const uint8_t motion = atomic_load(&s_motion_flags);
     if (s_state == APP_MANAGER_PM_SCREEN_OFF)
     {
+        if ((motion & MOTION_RAISE) && s_pm_callbacks.take_motion && s_pm_callbacks.take_motion(true))
+        {
+            (void)app_manager_pm_notify_system_wake();
+            return;
+        }
         if (!s_screen_ops.is_suspended() && app_manager_control_suspend_hardware() != ESP_OK)
         {
             return;
@@ -569,24 +592,26 @@ static void _control_poll_pm(void)
             {
                 return;
             }
-            if (app_manager_control_standby_generation_begin() &&
-                    s_standby_ops.request_standby() != ESP_OK)
+            if (!app_manager_control_standby_generation_begin())
+            {
+                return;
+            }
+            s_standby_now_requested = false;
+            if (s_standby_ops.request_standby() != ESP_OK)
             {
                 app_manager_control_standby_generation_abort();
+                s_screen_off_us = now;
                 app_manager_control_state_set(APP_MANAGER_PM_SCREEN_OFF);
-            }
-            else
-            {
-                s_standby_now_requested = false;
             }
         }
         return;
     }
     if (s_state == APP_MANAGER_PM_STANDBY_PREPARING ||
-            s_state == APP_MANAGER_PM_STANDBY || s_off_timeout_ms < 0)
+            s_state == APP_MANAGER_PM_STANDBY)
     {
         return;
     }
+    const bool flipped = s_pm_callbacks.take_motion && s_pm_callbacks.take_motion(false);
     if (app_manager_power_menu_is_visible())
     {
         s_last_activity_us = now;
@@ -602,6 +627,15 @@ static void _control_poll_pm(void)
             return;
         }
         atomic_compare_exchange_strong(&s_display_hold_deadline, &deadline, 0U);
+    }
+    if (flipped && (motion & MOTION_FLIP))
+    {
+        (void)_control_execute_suspend();
+        return;
+    }
+    if (s_off_timeout_ms < 0)
+    {
+        return;
     }
     if (s_state == APP_MANAGER_PM_ACTIVE && idle_ms >= s_dim_timeout_ms)
     {

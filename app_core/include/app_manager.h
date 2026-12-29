@@ -36,6 +36,24 @@ esp_err_t app_manager_init(const struct app_manager_config *cfg);
  *         initialization/deinitialization, and after deinit.
  */
 const app_manager_device_info_t *app_manager_get_device_info(void);
+
+/**
+ * @brief Read the saved haptic preference. Both outputs are optional.
+ * @return ESP_OK when supported or ESP_ERR_NOT_SUPPORTED without a motor.
+ */
+esp_err_t app_manager_haptics_get(bool *enabled, uint8_t *strength);
+
+/**
+ * @brief Save the switch and intensity together and preview once when enabled.
+ * @param enabled Enable interaction and timer feedback.
+ * @param strength One for light, two for medium, three for strong.
+ * @return ESP_OK on admission or an error for invalid or unavailable settings.
+ */
+esp_err_t app_manager_haptics_set(bool enabled, uint8_t strength);
+
+/** @brief Request a feedback effect subject to the saved master switch. */
+void app_manager_haptics_play(app_manager_haptic_t effect);
+
 /**
  * @brief Stop the application manager and release every owned resource.
  * @return ESP_OK when released, otherwise a retryable cleanup error.
@@ -466,6 +484,15 @@ bool      app_manager_pm_notify_user_activity_from_isr(void);
  * @return ESP_OK when accepted, otherwise an ESP-IDF error.
  */
 esp_err_t app_manager_pm_notify_system_wake(void);
+
+/** @brief Complete a standby cycle without lighting the display. */
+esp_err_t app_manager_pm_notify_background_wake(void);
+
+/** @brief Read wrist-wake and face-down preferences. Both outputs are optional. */
+esp_err_t app_manager_motion_get(bool *raise, bool *flip);
+
+/** @brief Apply both gesture preferences and queue their combined storage write. */
+esp_err_t app_manager_motion_set(bool raise, bool flip);
 /**
  * @brief Return the current application PM state.
  * @return Current logical PM state.

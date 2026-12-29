@@ -579,6 +579,13 @@ typedef enum
     APP_MANAGER_PM_STANDBY, /**< Light sleep committed. */
 } app_manager_pm_state_t;
 
+/** @brief Optional service integration, called from the control task outside the state lock. */
+typedef struct app_manager_pm_callbacks
+{
+    void (*state_changed)(app_manager_pm_state_t state, bool wrist_wake); /**< Display/standby transition. */
+    bool (*take_motion)(bool screen_off); /**< Take a wrist raise when off, or a flip when on. */
+} app_manager_pm_callbacks_t;
+
 /** @brief One power snapshot consumed by the system charging surface. */
 typedef struct app_manager_charging_info
 {
@@ -602,6 +609,21 @@ typedef struct app_manager_device_info
     bool internal_storage; /**< The file volume is board NAND. */
     bool ai_key;           /**< AI is the sole software key. POWER is hardware-only. */
 } app_manager_device_info_t;
+
+/** @brief LVGL user flag for controls that handle or suppress their own feedback. */
+#define APP_MANAGER_USER_FLAG_HAPTIC_CUSTOM 3U
+
+/** @brief System interaction feedback, independent of the output driver. */
+typedef enum
+{
+    APP_MANAGER_HAPTIC_STOP,
+    APP_MANAGER_HAPTIC_TAP,
+    APP_MANAGER_HAPTIC_CONFIRM,
+    APP_MANAGER_HAPTIC_ALERT,
+} app_manager_haptic_t;
+
+/** @brief Nonblocking feedback output. Strength ranges from 1 to 3. */
+typedef void (*app_manager_haptic_output_t)(app_manager_haptic_t effect, uint8_t strength);
 
 #ifdef __cplusplus
 }

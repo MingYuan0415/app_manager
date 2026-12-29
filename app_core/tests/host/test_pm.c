@@ -5,6 +5,7 @@
 #include "../../src/app_manager_control.h"
 #include "../../src/app_manager_display.h"
 #include "../../src/app_manager_keymap.h"
+#include "../../src/app_manager_power_menu.h"
 #include "../../src/app_manager_navigation.h"
 #include "../../src/app_manager_pm_internal.h"
 
@@ -35,6 +36,7 @@ static atomic_int s_brightness_restore_count;
 static atomic_int s_standby_request_count;
 static atomic_int s_standby_cancel_count;
 static atomic_bool s_standby_allowed;
+static atomic_bool s_fail_standby_recovery;
 static bool s_charging_key_owned;
 static atomic_int s_ui_post_count;
 static atomic_int s_run_home_count;
@@ -83,6 +85,12 @@ static atomic_int s_brightness_restore_step;
 static atomic_int s_touch_enable_step;
 static bool s_nv_brightness_valid;
 static uint8_t s_nv_brightness;
+static atomic_uchar s_nv_haptics;
+static atomic_uchar s_nv_motion = UINT8_MAX;
+static atomic_bool s_flip_detected;
+static atomic_bool s_raise_detected;
+static atomic_int s_haptic_count;
+static atomic_int s_last_strength;
 static bool s_nv_off_timeout_valid;
 static uint32_t s_nv_off_timeout;
 static bool s_nv_standby_timeout_valid;
@@ -236,6 +244,16 @@ bool app_manager_display_is_sleeping(void)
 
 esp_err_t nv_storage_get_u8(const char *key, uint8_t *value)
 {
+    if (strcmp(key, "motion") == 0 && atomic_load(&s_nv_motion) != UINT8_MAX)
+    {
+        *value = atomic_load(&s_nv_motion);
+        return ESP_OK;
+    }
+    if (strcmp(key, "haptics") == 0 && atomic_load(&s_nv_haptics))
+    {
+        *value = atomic_load(&s_nv_haptics);
+        return ESP_OK;
+    }
     if (strcmp(key, "brightness") != 0 || !s_nv_brightness_valid)
     {
         return ESP_ERR_NOT_FOUND;
@@ -246,6 +264,16 @@ esp_err_t nv_storage_get_u8(const char *key, uint8_t *value)
 
 esp_err_t nv_storage_set_u8(const char *key, uint8_t value)
 {
+    if (strcmp(key, "motion") == 0)
+    {
+        atomic_store(&s_nv_motion, value);
+        return ESP_OK;
+    }
+    if (strcmp(key, "haptics") == 0)
+    {
+        atomic_store(&s_nv_haptics, value);
+        return ESP_OK;
+    }
     if (strcmp(key, "brightness") != 0)
     {
         return ESP_ERR_INVALID_ARG;
@@ -595,7 +623,7 @@ static esp_err_t _standby_request(void)
 static esp_err_t _standby_cancel(void)
 {
     atomic_fetch_add(&s_standby_cancel_count, 1);
-    return ESP_OK;
+    return atomic_load(&s_fail_standby_recovery) ? ESP_ERR_TIMEOUT : ESP_OK;
 }
 
 static bool _standby_is_allowed(void)
@@ -1003,6 +1031,21 @@ static void _reset_mocks(void)
     s_startup_touch_enabled = false;
     atomic_store(&s_logical_touch_enabled, false);
     s_charging_key_owned = false;
+}
+
+static bool _take_motion(bool screen_off)
+{
+    return screen_off ? atomic_exchange(&s_raise_detected, false) :
+           atomic_exchange(&s_flip_detected, false);
+}
+
+static void _haptic(app_manager_haptic_t effect, uint8_t strength)
+{
+    if (effect != APP_MANAGER_HAPTIC_STOP)
+    {
+        atomic_store(&s_last_strength, strength);
+        atomic_fetch_add(&s_haptic_count, 1);
+    }
 }
 
 int main(void)
@@ -1673,6 +1716,7 @@ int main(void)
     atomic_store(&s_block_screen_suspend, true);
     int failed_order_suspend = atomic_load(&s_screen_suspend_count) + 1;
     int failed_order_resume = atomic_load(&s_screen_resume_count) + 1;
+    const int recovered_touch = atomic_load(&s_touch_enable_count) + 1;
     assert(app_manager_pm_request_screen_off() == ESP_OK);
     _wait_for_count(&s_screen_suspend_count, failed_order_suspend);
     atomic_store(&s_fail_screen_resume, true);
@@ -1680,8 +1724,11 @@ int main(void)
     assert(app_manager_pm_request_screen_off() == ESP_OK);
     atomic_store(&s_block_screen_suspend, false);
     _wait_for_count(&s_screen_resume_count, failed_order_resume);
-    atomic_store(&s_fail_screen_resume, false);
     _wait_for_count(&s_screen_suspend_count, failed_order_suspend + 1);
+    atomic_store(&s_fail_screen_resume, false);
+    /* The failed wake also suspends the panel during rollback. Observe
+     * the successful retry before checking the subsequent off command. */
+    _wait_for_count(&s_touch_enable_count, recovered_touch);
     _wait_for_suspended(true);
     wait_for_state(APP_MANAGER_PM_SCREEN_OFF);
     assert(atomic_load(&s_screen_suspended));
@@ -1762,6 +1809,21 @@ int main(void)
     assert(second_system_generation != second_standby_epoch);
     assert(app_manager_pm_standby_commit_guard(second_system_generation, NULL));
     app_manager_pm_standby_commit_callback(second_system_generation, NULL);
+    wait_for_state(APP_MANAGER_PM_STANDBY);
+    const int before_background_resume = atomic_load(&s_screen_resume_count);
+    const int before_background_cancel = atomic_load(&s_standby_cancel_count);
+    atomic_store(&s_fail_standby_recovery, true);
+    assert(app_manager_pm_notify_background_wake() == ESP_OK);
+    _wait_for_count(&s_standby_cancel_count, before_background_cancel + 1);
+    assert(app_manager_pm_get_state() == APP_MANAGER_PM_STANDBY);
+    atomic_store(&s_fail_standby_recovery, false);
+    wait_for_state(APP_MANAGER_PM_SCREEN_OFF);
+    assert(atomic_load(&s_screen_suspended));
+    assert(atomic_load(&s_screen_resume_count) == before_background_resume);
+    assert(app_manager_pm_request_standby() == ESP_OK);
+    wait_for_state(APP_MANAGER_PM_STANDBY_PREPARING);
+    assert(app_manager_pm_standby_commit_guard(second_system_generation + 1, NULL));
+    app_manager_pm_standby_commit_callback(second_system_generation + 1, NULL);
     wait_for_state(APP_MANAGER_PM_STANDBY);
     assert(app_manager_pm_notify_user_activity_from_isr());
     wait_for_state(APP_MANAGER_PM_ACTIVE);
@@ -2691,11 +2753,48 @@ int main(void)
     s_nv_keymap_size = 0U;
     app_manager_config_t ai_config = key_config;
     ai_config.device_info.ai_key = true;
+    ai_config.haptic_output = _haptic;
+    ai_config.pm_callbacks.take_motion = _take_motion;
     assert(app_manager_control_init(&ai_config) == ESP_OK);
     assert(app_manager_input_inject(APP_MANAGER_KEY_POWER,
                                     APP_MANAGER_KEY_EVENT_DOWN) == ESP_ERR_NOT_SUPPORTED);
     assert(app_manager_display_enable_startup_touch() == ESP_OK);
     assert(app_manager_control_open_admission() == ESP_OK);
+    bool haptics, raise, flip;
+    uint8_t strength;
+    assert(app_manager_motion_get(&raise, &flip) == ESP_OK && raise && !flip);
+    assert(app_manager_motion_set(false, true) == ESP_OK);
+    assert(app_manager_haptics_get(&haptics, &strength) == ESP_OK && haptics && strength == 2);
+    assert(app_manager_haptics_set(true, 4) == ESP_ERR_INVALID_ARG);
+    assert(app_manager_haptics_set(true, 3) == ESP_OK);
+    assert(atomic_load(&s_haptic_count) == 1 && atomic_load(&s_last_strength) == 3);
+    assert(app_manager_haptics_set(false, 3) == ESP_OK);
+    app_manager_haptics_play(APP_MANAGER_HAPTIC_ALERT);
+    assert(atomic_load(&s_haptic_count) == 1);
+    /* Power preparation drains writes admitted by the UI before teardown. */
+    const uint32_t sequence = app_manager_control_prepare_power();
+    for (unsigned attempt = 0; attempt < 500 && !app_manager_control_power_ready(sequence); ++attempt)
+    {
+        usleep(1000);
+    }
+    assert(app_manager_control_power_ready(sequence));
+    assert(app_manager_control_deinit() == ESP_OK);
+    assert(app_manager_control_init(&ai_config) == ESP_OK);
+    assert(app_manager_display_enable_startup_touch() == ESP_OK);
+    assert(app_manager_control_open_admission() == ESP_OK);
+    assert(app_manager_haptics_get(&haptics, &strength) == ESP_OK && !haptics && strength == 3);
+    assert(app_manager_haptics_set(true, strength) == ESP_OK);
+    assert(app_manager_motion_get(&raise, &flip) == ESP_OK && !raise && flip);
+    assert(app_manager_motion_set(true, true) == ESP_OK);
+    app_manager_pm_hold_display(APP_MANAGER_PM_HOLD_UNTIL_RELEASE);
+    atomic_store(&s_flip_detected, true);
+    _wait_for_flag_clear(&s_flip_detected);
+    assert(app_manager_pm_get_state() == APP_MANAGER_PM_ACTIVE);
+    app_manager_pm_hold_display(0);
+    atomic_store(&s_flip_detected, true);
+    wait_for_state(APP_MANAGER_PM_SCREEN_OFF);
+    atomic_store(&s_raise_detected, true);
+    wait_for_state(APP_MANAGER_PM_ACTIVE);
     assert(app_manager_key_binding_get(APP_MANAGER_KEY_HOME,
                                        APP_MANAGER_KEY_GESTURE_SINGLE,
                                        &bound) == ESP_OK);
@@ -2740,6 +2839,7 @@ int main(void)
     wait_for_state(APP_MANAGER_PM_ACTIVE);
     usleep(50000);
     assert(atomic_load(&s_back_nav_count) == back_before_ai_wake);
+    assert(atomic_load(&s_haptic_count) == 2);
     assert(app_manager_key_binding_reset_defaults() == ESP_OK);
     usleep(50000);
     assert(app_manager_key_binding_get(APP_MANAGER_KEY_HOME,

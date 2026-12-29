@@ -88,6 +88,7 @@ typedef enum
     CONTROL_SET_OFF_TIMEOUT,       /**< Persist inactivity timeout. */
     CONTROL_SET_STANDBY_TIMEOUT,   /**< Persist standby delay. */
     CONTROL_SAVE_KEYMAP,           /**< Persist the current key bindings. */
+    CONTROL_SAVE_PREFERENCE,       /**< Persist a packed byte under a static settings key. */
     CONTROL_POWER_PREPARE,         /**< Acknowledge preceding settings writes. */
     CONTROL_STANDBY_NOW,           /**< Screen off then enter standby at once. */
     CONTROL_STOP,                  /**< Stop the worker after restoration. */
@@ -125,12 +126,26 @@ typedef struct control_command
             bool editor;       /**< Reject this request after an external write. */
         } brightness;
         int32_t timeout_ms;        /**< Requested timeout in milliseconds. */
+        struct
+        {
+            const char *key;
+            uint8_t value;
+        } preference;
 
     } data;
 } control_command_t;
 
 extern app_manager_screen_ctrl_ops_t s_screen_ops;
 extern app_manager_standby_ops_t s_standby_ops;
+#define HAPTIC_ENABLED 4U
+#define HAPTIC_STRENGTH 3U
+extern app_manager_haptic_output_t s_haptic_output;
+extern atomic_uchar s_haptics;
+#define MOTION_RAISE 1U
+#define MOTION_FLIP  2U
+extern app_manager_pm_callbacks_t s_pm_callbacks;
+extern atomic_uchar s_motion_flags;
+extern atomic_bool s_background_wake;
 extern QueueHandle_t s_queue;
 extern SemaphoreHandle_t s_call_lock;
 extern SemaphoreHandle_t s_call_done;

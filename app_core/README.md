@@ -36,6 +36,13 @@ Public header `include/app_manager.h` (which also aggregates
   brightness editor over the current source. Back returns to that source.
 - Edge back: `app_manager_back_gesture_set_enabled()` /
   `app_manager_back_gesture_is_enabled()`.
+- Motor feedback: `app_manager_haptics_get()` /
+  `app_manager_haptics_set()` / `app_manager_haptics_play()`; preferences
+  default on at level 2 of 3, and get reports
+  `ESP_ERR_NOT_SUPPORTED` without a motor.
+- Motion: `app_manager_motion_get()` / `app_manager_motion_set()` for the
+  independently stored wrist-wake (default on) and face-down (default off)
+  preferences.
 - Page context accessors: `app_manager_this_page_memory()` /
   `app_manager_this_page_userdata()` / `app_manager_this_page_screen()` /
   `app_manager_this_page_arguments()` /
@@ -48,8 +55,9 @@ Public header `include/app_manager.h` (which also aggregates
   `app_manager_screen_get_brightness()`,
   `app_manager_factory_reset_persisted_state()`.
 - Input and PM: `app_manager_input_inject()`, plus the `app_manager_pm_*`
-  requests, notifications, state, timeout/standby delays, the standby
-  capability query and the standby commit hook.
+  requests, notifications including background wake, state,
+  timeout/standby delays, the standby capability query and the standby
+  commit hook.
 - Registry: `app_manager_builtin_discover()` /
   `app_manager_builtin_list_open()` / `app_manager_builtin_list_get_next()` /
   `app_manager_builtin_has_app()`; export macros
@@ -95,7 +103,8 @@ Mosaico maps AI to logical HOME. Its default actions are the contextual
 `HOME_DEFAULT` on a click, the task switcher on a double click and the
 power menu on a long press. The first AI press after screen off only wakes
 the display. Hardware POWER is excluded from key bindings and injection.
-CPU standby is disabled on this product.
+The background-wake notification completes a standby cycle without
+lighting the display. Mosaico supports standby.
 
 The display port's `x_alignment` expands LVGL partial refresh rectangles
 outward to horizontal pixel boundaries, in groups of four on CO5300.

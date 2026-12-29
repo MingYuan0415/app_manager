@@ -29,7 +29,7 @@ static void _control_power_click_cancel(void);
 static void _control_home_click_on_active(uint32_t generation,
         int64_t event_us);
 static void _control_power_click_on_active(int64_t event_us);
-static void _control_key_action_dispatch(app_manager_key_action_t action);
+static void _control_key_action_dispatch(app_manager_key_action_t action, bool strong);
 
 static app_manager_home_action_t _control_home_single_action(void)
 {
@@ -71,6 +71,7 @@ static app_manager_home_action_t _control_home_single_action(void)
 void app_manager_control_state_set(app_manager_pm_state_t state)
 {
     xSemaphoreTake(s_state_lock, portMAX_DELAY);
+    const bool changed = s_state != state;
     s_state = state;
     xSemaphoreGive(s_state_lock);
     if (state == APP_MANAGER_PM_SCREEN_OFF ||
@@ -79,6 +80,10 @@ void app_manager_control_state_set(app_manager_pm_state_t state)
     {
         atomic_store_explicit(&s_input_wake_required, true,
                               memory_order_release);
+    }
+    if (changed && s_pm_callbacks.state_changed)
+    {
+        s_pm_callbacks.state_changed(state, (atomic_load(&s_motion_flags) & MOTION_RAISE) != 0);
     }
 }
 
@@ -447,31 +452,31 @@ esp_err_t app_manager_control_suspend_hardware(void)
     return transition_error;
 }
 
-esp_err_t app_manager_control_prepare_shutdown(void)
+esp_err_t app_manager_control_finish_standby(void)
 {
-    const app_manager_pm_state_t state = s_state;
-    esp_err_t result = ESP_OK;
-    _control_disable_touch_activity();
-
-    if (state == APP_MANAGER_PM_STANDBY_PREPARING)
+    if (s_state == APP_MANAGER_PM_STANDBY_PREPARING)
     {
         app_manager_control_standby_generation_abort();
     }
-    if ((state == APP_MANAGER_PM_STANDBY_PREPARING ||
-            state == APP_MANAGER_PM_STANDBY) &&
-            s_standby_ops.cancel_standby != NULL)
+    if ((s_state != APP_MANAGER_PM_STANDBY_PREPARING && s_state != APP_MANAGER_PM_STANDBY) ||
+            !s_standby_ops.cancel_standby)
     {
-        result = s_standby_ops.cancel_standby();
-        if (result == ESP_ERR_INVALID_STATE)
-        {
-            result = ESP_OK;
-        }
-        if (result != ESP_OK)
-        {
-            return result;
-        }
+        return ESP_OK;
     }
+    /* A completed transaction can already be idle. A failed peripheral
+     * resume, however, must be retried before releasing the standby state. */
+    const esp_err_t result = s_standby_ops.cancel_standby();
+    return result == ESP_ERR_INVALID_STATE ? ESP_OK : result;
+}
 
+esp_err_t app_manager_control_prepare_shutdown(void)
+{
+    _control_disable_touch_activity();
+    esp_err_t result = app_manager_control_finish_standby();
+    if (result != ESP_OK)
+    {
+        return result;
+    }
     if (app_manager_display_is_sleeping())
     {
         result = app_manager_display_sleep_prepare();
@@ -493,30 +498,11 @@ esp_err_t app_manager_control_prepare_shutdown(void)
 
 esp_err_t app_manager_control_restore_active(void)
 {
-    app_manager_pm_state_t state = s_state;
-    esp_err_t result = ESP_OK;
-    if (state == APP_MANAGER_PM_STANDBY_PREPARING)
+    const app_manager_pm_state_t state = s_state;
+    esp_err_t result = app_manager_control_finish_standby();
+    if (result != ESP_OK)
     {
-        app_manager_control_standby_generation_abort();
-    }
-    if ((state == APP_MANAGER_PM_STANDBY_PREPARING ||
-            state == APP_MANAGER_PM_STANDBY) &&
-            s_standby_ops.cancel_standby != NULL)
-    {
-        result = s_standby_ops.cancel_standby();
-        /* A wake callback runs after system-pm has completed its sleep hook,
-         * so its request is already IDLE and cancel reports INVALID_STATE.
-         * That is the committed-sleep path, not a failed resume. */
-        if (result == ESP_ERR_INVALID_STATE &&
-                (state == APP_MANAGER_PM_STANDBY_PREPARING ||
-                 state == APP_MANAGER_PM_STANDBY))
-        {
-            result = ESP_OK;
-        }
-        if (result != ESP_OK)
-        {
-            return result;
-        }
+        return result;
     }
     if (state == APP_MANAGER_PM_SCREEN_OFF ||
             state == APP_MANAGER_PM_STANDBY_PREPARING ||
@@ -701,12 +687,14 @@ static void _control_home_action_push(uint32_t action)
     s_home_action_count++;
 }
 
-static void _control_key_action_dispatch(app_manager_key_action_t action)
+static void _control_key_action_dispatch(app_manager_key_action_t action, bool strong)
 {
-    if (app_manager_power_menu_is_visible())
+    if (app_manager_power_menu_is_visible() || action == APP_MANAGER_KEY_ACTION_NONE ||
+            !app_manager_keymap_action_supported(action))
     {
         return;
     }
+    app_manager_haptics_play(strong ? APP_MANAGER_HAPTIC_CONFIRM : APP_MANAGER_HAPTIC_TAP);
     switch (action)
     {
     case APP_MANAGER_KEY_ACTION_POWER_MENU:
@@ -745,10 +733,7 @@ static void _control_key_action_dispatch(app_manager_key_action_t action)
     case APP_MANAGER_KEY_ACTION_VOLUME_UP:
     case APP_MANAGER_KEY_ACTION_VOLUME_DOWN:
     case APP_MANAGER_KEY_ACTION_MUTE_TOGGLE:
-        if (app_manager_keymap_action_supported(action))
-        {
-            (void)app_manager_keymap_apply_audio(action);
-        }
+        (void)app_manager_keymap_apply_audio(action);
         break;
     case APP_MANAGER_KEY_ACTION_NONE:
     case APP_MANAGER_KEY_ACTION_COUNT:
@@ -773,7 +758,7 @@ static void _control_home_click_on_active(uint32_t generation,
     if (double_action == APP_MANAGER_KEY_ACTION_NONE)
     {
         _control_home_click_clear_window();
-        _control_key_action_dispatch(single_action);
+        _control_key_action_dispatch(single_action, false);
         return;
     }
     const uint32_t state = atomic_load(&s_home_click_state);
@@ -795,23 +780,23 @@ static void _control_home_click_on_active(uint32_t generation,
                     (int64_t)APP_CONTROL_HOME_DOUBLE_CLICK_WINDOW_MS * 1000LL)
             {
                 _control_home_click_clear_window();
-                _control_key_action_dispatch(double_action);
+                _control_key_action_dispatch(double_action, true);
             }
             else
             {
-                _control_key_action_dispatch(single_action);
+                _control_key_action_dispatch(single_action, false);
             }
             return;
         }
         if (event_us <= s_home_click_deadline_us)
         {
             _control_home_click_clear_window();
-            _control_key_action_dispatch(double_action);
+            _control_key_action_dispatch(double_action, true);
             return;
         }
         /* The previous window expired before this click; resolve the single
          * press first and treat this click as the start of a new window. */
-        _control_key_action_dispatch(single_action);
+        _control_key_action_dispatch(single_action, false);
     }
     else if (state == APP_MANAGER_HOME_CLICK_WAIT_SECOND &&
              window_generation == generation)
@@ -819,7 +804,7 @@ static void _control_home_click_on_active(uint32_t generation,
         /* Duplicate CLICK record of the same press: it must never pair with
          * itself into a double; resolve the pending single press and re-arm
          * the window from this record. */
-        _control_key_action_dispatch(single_action);
+        _control_key_action_dispatch(single_action, false);
     }
     atomic_store(&s_home_click_state, APP_MANAGER_HOME_CLICK_WAIT_SECOND);
     atomic_store(&s_home_click_generation, generation);
@@ -843,7 +828,7 @@ static void _control_power_click_on_active(int64_t event_us)
     if (double_action == APP_MANAGER_KEY_ACTION_NONE)
     {
         _control_power_click_cancel();
-        _control_key_action_dispatch(single_action);
+        _control_key_action_dispatch(single_action, false);
         return;
     }
     if (atomic_load(&s_power_click_state) ==
@@ -856,11 +841,11 @@ static void _control_power_click_on_active(int64_t event_us)
         if (event_us <= s_power_click_deadline_us)
         {
             _control_power_click_cancel();
-            _control_key_action_dispatch(double_action);
+            _control_key_action_dispatch(double_action, true);
             return;
         }
         _control_power_click_cancel();
-        _control_key_action_dispatch(single_action);
+        _control_key_action_dispatch(single_action, false);
     }
     atomic_store(&s_power_click_state,
                  APP_MANAGER_HOME_CLICK_WAIT_SECOND);
@@ -922,7 +907,7 @@ void app_manager_control_process_pending_home(void)
         _control_home_click_clear_window();
         _control_key_action_dispatch(
             app_manager_keymap_get(APP_MANAGER_KEY_HOME,
-                                   APP_MANAGER_KEY_GESTURE_SINGLE));
+                                   APP_MANAGER_KEY_GESTURE_SINGLE), false);
     }
     if (atomic_load(&s_power_click_state) == APP_MANAGER_HOME_CLICK_WAIT_SECOND &&
             now_us > s_power_click_deadline_us)
@@ -930,7 +915,7 @@ void app_manager_control_process_pending_home(void)
         _control_power_click_cancel();
         _control_key_action_dispatch(
             app_manager_keymap_get(APP_MANAGER_KEY_POWER,
-                                   APP_MANAGER_KEY_GESTURE_SINGLE));
+                                   APP_MANAGER_KEY_GESTURE_SINGLE), false);
     }
     if (app_manager_power_menu_is_visible())
     {
@@ -1063,7 +1048,7 @@ static esp_err_t _control_handle_power_input(
                     app_manager_keymap_get(APP_MANAGER_KEY_POWER, APP_MANAGER_KEY_GESTURE_LONG) ==
                     APP_MANAGER_KEY_ACTION_POWER_MENU)
             {
-                _control_key_action_dispatch(APP_MANAGER_KEY_ACTION_POWER_MENU);
+                _control_key_action_dispatch(APP_MANAGER_KEY_ACTION_POWER_MENU, true);
             }
             *handled = true;
         }
@@ -1209,7 +1194,7 @@ esp_err_t app_manager_control_handle_input(app_manager_key_t key,
         if (!app_manager_lifecycle_exclusive())
         {
             _control_key_action_dispatch(
-                app_manager_keymap_get(key, APP_MANAGER_KEY_GESTURE_LONG));
+                app_manager_keymap_get(key, APP_MANAGER_KEY_GESTURE_LONG), true);
             if (app_manager_control_screen_needs_wake())
             {
                 if (key == APP_MANAGER_KEY_POWER)
@@ -1232,7 +1217,7 @@ esp_err_t app_manager_control_handle_input(app_manager_key_t key,
         if (!app_manager_lifecycle_exclusive())
         {
             _control_key_action_dispatch(
-                app_manager_keymap_get(key, APP_MANAGER_KEY_GESTURE_DOUBLE));
+                app_manager_keymap_get(key, APP_MANAGER_KEY_GESTURE_DOUBLE), true);
         }
         app_manager_control_process_pending_home();
     }
