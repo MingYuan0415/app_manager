@@ -58,6 +58,14 @@ Public header `include/app_manager.h` (which also aggregates
   requests, notifications including background wake, state,
   timeout/standby delays, the standby capability query and the standby
   commit hook.
+- Optional `battery_ops` in `app_manager_config_t` reports committed foreground
+  changes and supplies cached alerts and charging estimates. When the gauge
+  profile is unmatched, the charging screen labels the percentage as
+  approximate and hides the estimate. The active screen
+  can display a non-modal reminder for up to four seconds. Tapping it opens
+  `settings/battery`. The PM `saving` callback caps brightness at 40%, dimming
+  at 10 seconds, screen-off at 20 seconds and standby after screen-off at
+  5 seconds. Saved levels, shorter delays and disabled timers are preserved.
 - Registry: `app_manager_builtin_discover()` /
   `app_manager_builtin_list_open()` / `app_manager_builtin_list_get_next()` /
   `app_manager_builtin_has_app()`; export macros

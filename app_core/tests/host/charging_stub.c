@@ -10,8 +10,9 @@ bool host_charging_initialized;
 
 extern void host_surface_record(char tag);
 
-esp_err_t app_manager_charging_init(void)
+esp_err_t app_manager_charging_init(const app_manager_battery_ops_t *ops)
 {
+    (void)ops;
     if (host_charging_init_result != ESP_OK)
     {
         return host_charging_init_result;

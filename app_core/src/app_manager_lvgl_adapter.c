@@ -778,7 +778,7 @@ static esp_err_t _app_adapter_runtime_init_on_ui(void *arg)
         return result;
     }
     s_presentation_ready = true;
-    result = app_manager_charging_init();
+    result = app_manager_charging_init(&config->battery_ops);
     if (result != ESP_OK)
     {
         return result;
@@ -796,7 +796,7 @@ static esp_err_t _app_adapter_runtime_init_on_ui(void *arg)
                  &config->app_forward_transition,
                  &config->app_back_transition,
                  &config->page_forward_transition,
-                 &config->page_back_transition);
+                 &config->page_back_transition, config->battery_ops.foreground);
     if (result != ESP_OK)
     {
         return result;
@@ -1253,6 +1253,12 @@ static bool _app_adapter_config_equal(const app_manager_config_t *config)
            config->input_ops.unregister_handler ==
            active->input_ops.unregister_handler &&
            config->standby_supported == active->standby_supported &&
+           config->pm_callbacks.saving == active->pm_callbacks.saving &&
+           config->pm_callbacks.state_changed == active->pm_callbacks.state_changed &&
+           config->pm_callbacks.take_motion == active->pm_callbacks.take_motion &&
+           config->battery_ops.foreground == active->battery_ops.foreground &&
+           config->battery_ops.peek == active->battery_ops.peek &&
+           config->battery_ops.shown == active->battery_ops.shown &&
            config->standby_ops.request_standby ==
            active->standby_ops.request_standby &&
            config->standby_ops.cancel_standby ==

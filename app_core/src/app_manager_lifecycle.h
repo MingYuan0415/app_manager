@@ -30,7 +30,8 @@ esp_err_t app_manager_lifecycle_configure(
     const app_manager_transition_t *app_forward,
     const app_manager_transition_t *app_back,
     const app_manager_transition_t *page_forward,
-    const app_manager_transition_t *page_back);
+    const app_manager_transition_t *page_back,
+    void (*foreground)(const char *app_id));
 
 /**
  * @brief Initialize fixed lifecycle pools and the page-memory arena.

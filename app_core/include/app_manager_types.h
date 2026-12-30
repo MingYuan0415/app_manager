@@ -585,7 +585,35 @@ typedef struct app_manager_pm_callbacks
 {
     void (*state_changed)(app_manager_pm_state_t state, bool wrist_wake); /**< Display/standby transition. */
     bool (*take_motion)(bool screen_off); /**< Take a wrist raise when off, or a flip when on. */
+    bool (*saving)(void); /**< Optional, lock-free read of the battery saver preference. */
 } app_manager_pm_callbacks_t;
+
+/** @brief A non-modal battery reminder, consumed only after it is visible. */
+typedef enum
+{
+    APP_MANAGER_BATTERY_NONE,
+    APP_MANAGER_BATTERY_LOW,
+    APP_MANAGER_BATTERY_CRITICAL,
+    APP_MANAGER_BATTERY_FULL,
+} app_manager_battery_alert_t;
+
+/** @brief One read of the current battery notification and charging estimate. */
+typedef struct app_manager_battery_view
+{
+    app_manager_battery_alert_t alert;
+    app_manager_battery_alert_t condition;
+    int8_t percent;
+    bool approximate; /**< The fuel gauge uses a profile unmatched to the cell. */
+    uint16_t full_minutes; /**< Zero while an estimate is unavailable. */
+} app_manager_battery_view_t;
+
+/** @brief Optional cache callbacks from the UI worker. */
+typedef struct app_manager_battery_ops
+{
+    void (*foreground)(const char *app_id); /**< NULL stops foreground attribution. */
+    app_manager_battery_view_t (*peek)(void);
+    void (*shown)(app_manager_battery_alert_t alert);
+} app_manager_battery_ops_t;
 
 /** @brief One power snapshot consumed by the system charging surface. */
 typedef struct app_manager_charging_info

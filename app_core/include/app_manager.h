@@ -358,6 +358,12 @@ uint8_t   app_manager_screen_get_brightness(void);
 /** @brief Lowest usable panel level when adjusting screen brightness. */
 #define APP_MANAGER_SCREEN_BRIGHTNESS_MIN 16
 
+/** @brief Temporary limits on the user's brightness scale and enabled idle timers. */
+#define APP_MANAGER_SAVER_BRIGHTNESS_PERCENT 40U
+#define APP_MANAGER_SAVER_DIM_MS 10000
+#define APP_MANAGER_SAVER_OFF_MS 20000
+#define APP_MANAGER_SAVER_STANDBY_MS 5000
+
 /**
  * @brief Map the usable panel range to the shared brightness scale.
  * @param raw is the hardware brightness level.

@@ -20,6 +20,8 @@
 #define APP_MANAGER_ID_SETTINGS_BLUETOOTH "bluetooth"
 /** @brief Page ID of the settings display and power page. */
 #define APP_MANAGER_ID_SETTINGS_DISPLAY "display"
+/** @brief Settings battery overview. */
+#define APP_MANAGER_ID_SETTINGS_BATTERY "battery"
 /** @brief Page ID of the settings sound page. */
 #define APP_MANAGER_ID_SETTINGS_SOUND "sound"
 /** @brief Stable identifier of the setup application. */

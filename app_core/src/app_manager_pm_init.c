@@ -55,6 +55,8 @@ int32_t s_off_timeout_ms = APP_CONTROL_DEFAULT_OFF_MS;
 int32_t s_standby_timeout_ms = APP_CONTROL_DEFAULT_STANDBY_MS;
 bool s_standby_now_requested;
 uint8_t s_brightness = UINT8_MAX;
+uint8_t s_requested_brightness;
+bool s_applied_saver;
 app_manager_haptic_output_t s_haptic_output;
 atomic_uchar s_haptics;
 app_manager_pm_callbacks_t s_pm_callbacks;
@@ -153,13 +155,22 @@ esp_err_t app_manager_control_apply_brightness(uint8_t brightness,
     {
         goto exit;
     }
+    const bool saving = s_pm_callbacks.saving && s_pm_callbacks.saving();
+    const uint32_t span = UINT8_MAX - APP_MANAGER_SCREEN_BRIGHTNESS_MIN;
+    const uint8_t cap = APP_MANAGER_SCREEN_BRIGHTNESS_MIN +
+                        (span * APP_MANAGER_SAVER_BRIGHTNESS_PERCENT + 50U) / 100U;
     const control_brightness_request_t request =
     {
-        .brightness = brightness,
+        .brightness = saving && brightness > cap ? cap : brightness,
         .persistent = persistent,
     };
     result = app_manager_ui_call(_control_apply_brightness_on_ui,
                                  (void *)&request, UINT32_MAX);
+    if (result == ESP_OK)
+    {
+        s_requested_brightness = brightness;
+        s_applied_saver = saving;
+    }
 
 exit:
     if (access_owned)

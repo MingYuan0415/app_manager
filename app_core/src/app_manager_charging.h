@@ -21,7 +21,7 @@ extern "C" {
  * @return ESP_OK on success, otherwise an ESP-IDF error.
  * @note Call only from the LVGL worker after presentation initialization.
  */
-esp_err_t app_manager_charging_init(void);
+esp_err_t app_manager_charging_init(const app_manager_battery_ops_t *ops);
 
 /**
  * @brief Delete the charging surface and reset its state.

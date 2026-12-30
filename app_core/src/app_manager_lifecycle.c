@@ -38,6 +38,7 @@ typedef enum lifecycle_screen_phase
 
 typedef struct lifecycle_settings
 {
+    void (*foreground)(const char *app_id);
     size_t max_resident_apps;
     app_manager_resident_policy_t resident_policy;
     app_manager_transition_t app_forward;
@@ -145,6 +146,10 @@ static void _lifecycle_publish_active_home(void)
     atomic_store(&s_active_exclusive, active != NULL && active->exclusive);
     atomic_store_explicit(&s_active_is_home, is_home, memory_order_release);
     atomic_store_explicit(&s_active_home_valid, true, memory_order_release);
+    if (s_settings.foreground)
+    {
+        s_settings.foreground(active && active->active && active->descriptor ? active->descriptor->id : NULL);
+    }
 }
 
 static app_manager_transition_t _lifecycle_default_transition(
@@ -210,7 +215,8 @@ esp_err_t app_manager_lifecycle_configure(
     const app_manager_transition_t *app_forward,
     const app_manager_transition_t *app_back,
     const app_manager_transition_t *page_forward,
-    const app_manager_transition_t *page_back)
+    const app_manager_transition_t *page_back,
+    void (*foreground)(const char *app_id))
 {
     lifecycle_settings_t settings;
     app_manager_transition_t default_app_forward = {0};
@@ -258,6 +264,7 @@ esp_err_t app_manager_lifecycle_configure(
     settings.page_back = _lifecycle_resolve_config_transition(
                              page_back,
                              APP_MANAGER_TRANSITION_PUSH_RIGHT);
+    settings.foreground = foreground;
     s_settings = settings;
     s_settings_configured = true;
     return ESP_OK;
@@ -2578,6 +2585,10 @@ esp_err_t app_manager_lifecycle_deinit(void)
         {
             return result;
         }
+    }
+    if (s_settings.foreground)
+    {
+        s_settings.foreground(NULL);
     }
     app_manager_nav_model_deinit(&s_model);
     s_initialized = false;

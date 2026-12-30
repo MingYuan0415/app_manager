@@ -144,6 +144,9 @@ extern atomic_uchar s_haptics;
 #define MOTION_RAISE 1U
 #define MOTION_FLIP  2U
 extern app_manager_pm_callbacks_t s_pm_callbacks;
+/** @brief Last successful panel request before applying the battery cap. */
+extern uint8_t s_requested_brightness;
+extern bool s_applied_saver;
 extern atomic_uchar s_motion_flags;
 extern atomic_bool s_background_wake;
 extern QueueHandle_t s_queue;

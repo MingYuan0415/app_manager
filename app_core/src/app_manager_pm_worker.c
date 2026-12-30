@@ -571,6 +571,9 @@ static void _control_poll_pm(void)
         app_manager_control_state_set(APP_MANAGER_PM_SCREEN_OFF);
     }
     const uint8_t motion = atomic_load(&s_motion_flags);
+    const bool saving = s_pm_callbacks.saving && s_pm_callbacks.saving();
+    const int32_t standby = saving && s_standby_timeout_ms > APP_MANAGER_SAVER_STANDBY_MS ?
+                            APP_MANAGER_SAVER_STANDBY_MS : s_standby_timeout_ms;
     if (s_state == APP_MANAGER_PM_SCREEN_OFF)
     {
         if ((motion & MOTION_RAISE) && s_pm_callbacks.take_motion && s_pm_callbacks.take_motion(true))
@@ -582,9 +585,9 @@ static void _control_poll_pm(void)
         {
             return;
         }
-        if ((s_standby_now_requested || s_standby_timeout_ms >= 0) &&
+        if ((s_standby_now_requested || standby >= 0) &&
                 (s_standby_now_requested ||
-                 (now - s_screen_off_us) / 1000 >= s_standby_timeout_ms) &&
+                 (now - s_screen_off_us) / 1000 >= standby) &&
                 s_standby_ops.request_standby != NULL)
         {
             if (s_standby_ops.is_standby_allowed != NULL &&
@@ -610,6 +613,12 @@ static void _control_poll_pm(void)
             s_state == APP_MANAGER_PM_STANDBY)
     {
         return;
+    }
+    if (saving != s_applied_saver && _control_can_apply_brightness())
+    {
+        /* Keep previews and dimmed levels below the cap. A failed write is
+         * retried on the next poll, leaving the stored preference intact. */
+        (void)app_manager_control_apply_brightness(s_requested_brightness, false);
     }
     const bool flipped = s_pm_callbacks.take_motion && s_pm_callbacks.take_motion(false);
     if (app_manager_power_menu_is_visible())
@@ -637,7 +646,11 @@ static void _control_poll_pm(void)
     {
         return;
     }
-    if (s_state == APP_MANAGER_PM_ACTIVE && idle_ms >= s_dim_timeout_ms)
+    const int32_t dim_after = saving && s_dim_timeout_ms > APP_MANAGER_SAVER_DIM_MS ?
+                              APP_MANAGER_SAVER_DIM_MS : s_dim_timeout_ms;
+    const int32_t off_after = saving && s_off_timeout_ms > APP_MANAGER_SAVER_OFF_MS ?
+                              APP_MANAGER_SAVER_OFF_MS : s_off_timeout_ms;
+    if (s_state == APP_MANAGER_PM_ACTIVE && idle_ms >= dim_after)
     {
         uint8_t dim = s_brightness < APP_CONTROL_DIM_BRIGHTNESS ?
                       s_brightness : APP_CONTROL_DIM_BRIGHTNESS;
@@ -646,7 +659,7 @@ static void _control_poll_pm(void)
             app_manager_control_state_set(APP_MANAGER_PM_DIM);
         }
     }
-    else if (s_state == APP_MANAGER_PM_DIM && idle_ms >= s_off_timeout_ms)
+    else if (s_state == APP_MANAGER_PM_DIM && idle_ms >= off_after)
     {
         if (app_manager_control_suspend_hardware() == ESP_OK)
         {

@@ -1049,6 +1049,76 @@ static void _haptic(app_manager_haptic_t effect, uint8_t strength)
     }
 }
 
+static atomic_bool s_battery_saver;
+
+static bool _battery_saver_on(void)
+{
+    return atomic_load(&s_battery_saver);
+}
+
+static void _wait_temp_brightness(int expected)
+{
+    for (int i = 0; i < 500 &&
+            atomic_load(&s_temp_brightness) != expected; ++i)
+    {
+        usleep(1000);
+    }
+    assert(atomic_load(&s_temp_brightness) == expected);
+}
+
+static void _test_battery_saver(const app_manager_config_t *base)
+{
+    _reset_mocks();
+    app_manager_config_t config = *base;
+    config.pm_callbacks.saving = _battery_saver_on;
+    atomic_store(&s_battery_saver, true);
+    assert(app_manager_control_init(&config) == ESP_OK);
+    assert(app_manager_startup_commit() == ESP_OK);
+    _wait_temp_brightness(112);
+    assert(app_manager_screen_get_brightness() == 255);
+    assert(!s_nv_brightness_valid);
+
+    assert(app_manager_screen_set_brightness(200) == ESP_OK);
+    for (int i = 0; i < 500 &&
+            app_manager_screen_get_brightness() != 200; ++i)
+    {
+        usleep(1000);
+    }
+    assert(s_nv_brightness == 200 && app_manager_screen_get_brightness() == 200);
+    _wait_temp_brightness(112);
+    assert(app_manager_screen_set_brightness_temp(32) == ESP_OK);
+    _wait_temp_brightness(32);
+    assert(app_manager_screen_set_brightness_temp(200) == ESP_OK);
+    _wait_temp_brightness(112);
+    atomic_store(&s_battery_saver, false);
+    _wait_temp_brightness(200);
+
+    atomic_store(&s_battery_saver, true);
+    _set_time_ms(0);
+    _wait_temp_brightness(112);
+    _set_time_ms(10001);
+    wait_for_state(APP_MANAGER_PM_DIM);
+    _set_time_ms(20001);
+    wait_for_state(APP_MANAGER_PM_SCREEN_OFF);
+    assert(app_manager_pm_set_standby_delay_ms(-1) == ESP_OK);
+    const int standby_before = atomic_load(&s_standby_request_count);
+    _set_time_ms(80001);
+    usleep(150000);
+    assert(app_manager_pm_get_state() == APP_MANAGER_PM_SCREEN_OFF);
+    assert(atomic_load(&s_standby_request_count) == standby_before);
+    assert(app_manager_pm_set_timeout_ms(-1) == ESP_OK);
+    assert(app_manager_pm_notify_system_wake() == ESP_OK);
+    wait_for_state(APP_MANAGER_PM_ACTIVE);
+    _set_time_ms(140001);
+    usleep(150000);
+    assert(app_manager_pm_get_state() == APP_MANAGER_PM_ACTIVE);
+
+    _wait_temp_brightness(112);
+    atomic_store(&s_battery_saver, false);
+    _wait_temp_brightness(200);
+    assert(app_manager_control_deinit() == ESP_OK);
+}
+
 int main(void)
 {
     _reset_mocks();
@@ -2867,6 +2937,7 @@ int main(void)
                                        APP_MANAGER_KEY_GESTURE_SINGLE,
                                        &bound) == ESP_ERR_NOT_SUPPORTED);
     assert(app_manager_control_deinit() == ESP_OK);
+    _test_battery_saver(&config);
 
     puts("app-control production-core tests passed");
     return 0;

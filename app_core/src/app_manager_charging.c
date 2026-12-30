@@ -2,6 +2,10 @@
 #include "mt_log.h"
 
 #include "app_manager_power_menu.h"
+#include "app_manager_back_gesture.h"
+#include "app_manager_control_center.h"
+#include "app_manager_lifecycle.h"
+#include "app_manager_task_switcher.h"
 #include "app_manager.h"
 #include "app_manager_charging.h"
 #include "app_manager_mailbox.h"
@@ -40,6 +44,14 @@ typedef struct app_manager_charging_state
     lv_obj_t *overlay;
     lv_obj_t *container;
     lv_obj_t *percent_label;
+    lv_obj_t *estimate;
+    app_manager_battery_ops_t ops;
+    lv_timer_t *notice_timer;
+    lv_obj_t *notice;
+    app_manager_battery_alert_t notice_kind;
+    uint16_t full_minutes;
+    bool approximate;
+    uint32_t notice_at;
 } app_manager_charging_state_t;
 
 static app_manager_charging_state_t s_charging;
@@ -68,6 +80,117 @@ static void _charging_set_label_text(lv_obj_t *label, const char *text)
     }
 }
 
+static void _charging_close_notice(void)
+{
+    if (s_charging.notice)
+    {
+        lv_obj_delete(s_charging.notice);
+        s_charging.notice = NULL;
+    }
+}
+
+static void _charging_open_battery(lv_event_t *event)
+{
+    (void)event;
+    const app_manager_nav_request_t request =
+    {
+        .operation = APP_MANAGER_NAV_OP_OPEN_PAGE,
+        .app_id = APP_MANAGER_ID_SETTINGS,
+        .page_id = APP_MANAGER_ID_SETTINGS_BATTERY,
+        .transition = {.effect = APP_MANAGER_TRANSITION_DEFAULT},
+    };
+    if (app_manager_navigate_async(&request, NULL, NULL) == ESP_OK)
+    {
+        _charging_close_notice();
+    }
+}
+
+static void _charging_update_percent(void);
+
+/* A reminder is a short, non-modal target on an already active screen.
+ * The policy retains an unshown alert until the underlying condition clears. */
+static void _charging_notice_tick(lv_timer_t *timer)
+{
+    (void)timer;
+    if (app_manager_pm_get_state() != APP_MANAGER_PM_ACTIVE)
+    {
+        _charging_close_notice();
+        return;
+    }
+    const app_manager_battery_view_t view = s_charging.ops.peek();
+    if (s_charging.overlay)
+    {
+        if (view.full_minutes != s_charging.full_minutes || view.approximate != s_charging.approximate)
+        {
+            s_charging.full_minutes = view.full_minutes;
+            s_charging.approximate = view.approximate;
+            _charging_update_percent();
+        }
+        return;
+    }
+    if (!s_charging.notice && view.alert == APP_MANAGER_BATTERY_NONE)
+    {
+        return;
+    }
+    if (app_manager_power_menu_is_visible() || app_manager_control_center_is_visible() ||
+            app_manager_task_switcher_is_visible() || app_manager_lifecycle_exclusive() ||
+            app_manager_back_gesture_modal_sheet_active())
+    {
+        _charging_close_notice();
+        return;
+    }
+    if (s_charging.notice)
+    {
+        if (view.condition == s_charging.notice_kind && lv_tick_elaps(s_charging.notice_at) < 4000U)
+        {
+            return;
+        }
+        _charging_close_notice();
+    }
+    const int8_t percent = view.percent;
+    const app_manager_battery_alert_t alert = view.alert;
+    if (alert == APP_MANAGER_BATTERY_NONE || percent < 0)
+    {
+        return;
+    }
+    lv_display_t *display = lv_display_get_default();
+    lv_obj_t *layer = display ? lv_display_get_layer_sys(display) : NULL;
+    lv_obj_t *notice = layer ? lv_obj_create(layer) : NULL;
+    if (!notice)
+    {
+        return;
+    }
+    lv_obj_remove_style_all(notice);
+    lv_obj_set_size(notice, lv_display_get_horizontal_resolution(display) - 32, 76);
+    lv_obj_align(notice, LV_ALIGN_TOP_MID, 0, 2);
+    lv_obj_set_scrollable(notice, false);
+    lv_obj_set_clickable(notice, true);
+    lv_obj_set_style_radius(notice, 24, 0);
+    lv_obj_set_style_bg_color(notice, lv_color_hex(APP_THEME_COLOR_SHEET), 0);
+    lv_obj_set_style_bg_color(notice, lv_color_hex(APP_THEME_COLOR_PLUME_HI), LV_STATE_PRESSED);
+    lv_obj_set_style_bg_opa(notice, LV_OPA_COVER, 0);
+    lv_obj_add_event_cb(notice, _charging_open_battery, LV_EVENT_SHORT_CLICKED, NULL);
+    lv_obj_t *label = lv_label_create(notice);
+    if (!label)
+    {
+        lv_obj_delete(notice);
+        return;
+    }
+    const bool full = alert == APP_MANAGER_BATTERY_FULL;
+    const bool critical = alert == APP_MANAGER_BATTERY_CRITICAL;
+    const uint32_t color = full ? APP_THEME_COLOR_MINT :
+                           critical ? APP_THEME_COLOR_CORAL : APP_THEME_COLOR_AMBER;
+    lv_obj_set_clickable(label, false);
+    lv_obj_set_style_text_font(label, app_manager_get_font(APP_THEME_FONT_BODY), 0);
+    lv_obj_set_style_text_color(label, lv_color_hex(color), 0);
+    lv_label_set_text_fmt(label, "%s  %d%%   查看", full ? "已充满" : critical ? "请充电" : "电量低", percent);
+    lv_obj_center(label);
+    s_charging.notice = notice;
+    s_charging.notice_kind = alert;
+    s_charging.notice_at = lv_tick_get();
+    s_charging.ops.shown(alert);
+}
+
 static void _charging_update_percent(void)
 {
     if (s_charging.percent_label == NULL)
@@ -75,6 +198,29 @@ static void _charging_update_percent(void)
         return;
     }
 
+    const unsigned minutes = s_charging.full_minutes;
+    char caption[64] = "";
+    if (s_charging.approximate)
+    {
+        snprintf(caption, sizeof(caption), "电量仅供参考");
+    }
+    else if (minutes)
+    {
+        if (minutes >= 1440)
+        {
+            snprintf(caption, sizeof(caption), "约 %u 天 %u 小时充满", minutes / 1440, minutes / 60 % 24);
+        }
+        else if (minutes >= 60)
+        {
+            snprintf(caption, sizeof(caption), "约 %u 小时 %u 分钟充满", minutes / 60, minutes % 60);
+        }
+        else
+        {
+            snprintf(caption, sizeof(caption), "约 %u 分钟充满", minutes);
+        }
+    }
+    lv_obj_set_hidden(s_charging.estimate, !caption[0]);
+    _charging_set_label_text(s_charging.estimate, caption);
     const int percent = atomic_load_explicit(&s_charging.percent,
         memory_order_acquire);
     if (percent < 0 || percent > 100)
@@ -246,9 +392,27 @@ static lv_obj_t *_charging_create_overlay(void)
     lv_obj_set_clickable(caption, false);
     _charging_set_label_text(caption, "充电中");
 
+    lv_obj_t *estimate = lv_label_create(container);
+    if (!estimate)
+    {
+        lv_obj_delete(overlay);
+        return NULL;
+    }
+    lv_obj_set_style_text_color(estimate, lv_color_hex(APP_THEME_COLOR_INK_SOFT), 0);
+    lv_obj_set_style_text_font(estimate, app_manager_get_font(APP_THEME_FONT_SMALL), 0);
+    lv_obj_set_clickable(estimate, false);
+    lv_obj_set_hidden(estimate, true);
+
     s_charging.overlay = overlay;
     s_charging.container = container;
     s_charging.percent_label = percent;
+    s_charging.estimate = estimate;
+    if (s_charging.ops.peek)
+    {
+        const app_manager_battery_view_t view = s_charging.ops.peek();
+        s_charging.full_minutes = view.full_minutes;
+        s_charging.approximate = view.approximate;
+    }
     return overlay;
 }
 
@@ -262,6 +426,7 @@ static void _charging_hide(void)
         s_charging.overlay = NULL;
         s_charging.container = NULL;
         s_charging.percent_label = NULL;
+        s_charging.estimate = NULL;
     }
     atomic_store_explicit(&s_charging.visible, false, memory_order_release);
     atomic_store_explicit(&s_charging.refresh_pending, false,
@@ -312,6 +477,7 @@ static void _charging_show(void *user_data)
         lv_obj_move_to_index(s_charging.overlay, -1);
         return;
     }
+    _charging_close_notice();
     if (_charging_create_overlay() == NULL)
     {
         LOG_W("charging overlay allocation failed");
@@ -428,7 +594,7 @@ static int _charging_key_index(app_manager_key_t key)
     }
 }
 
-esp_err_t app_manager_charging_init(void)
+esp_err_t app_manager_charging_init(const app_manager_battery_ops_t *ops)
 {
     if (!app_manager_mailbox_is_worker())
     {
@@ -439,6 +605,16 @@ esp_err_t app_manager_charging_init(void)
         return ESP_ERR_INVALID_STATE;
     }
 
+    s_charging.ops = ops ? *ops : (app_manager_battery_ops_t)
+    {
+        0
+    };
+    if (s_charging.ops.peek && s_charging.ops.shown)
+    {
+        s_charging.notice_timer = lv_timer_create(_charging_notice_tick, 500, NULL);
+    }
+    s_charging.full_minutes = 0;
+    s_charging.approximate = false;
     s_charging.overlay = NULL;
     s_charging.container = NULL;
     s_charging.percent_label = NULL;
@@ -486,6 +662,12 @@ esp_err_t app_manager_charging_deinit(void)
         return ESP_OK;
     }
 
+    if (s_charging.notice_timer)
+    {
+        lv_timer_delete(s_charging.notice_timer);
+        s_charging.notice_timer = NULL;
+    }
+    _charging_close_notice();
     atomic_store_explicit(&s_charging.initialized, false, memory_order_release);
     (void)atomic_fetch_add_explicit(&s_charging.generation, 1U,
                                     memory_order_acq_rel);
@@ -519,6 +701,7 @@ void app_manager_charging_screen_suspend(void)
     {
         return;
     }
+    _charging_close_notice();
     /* Cancel a queued show as well: the session latch stays set, so a normal
      * wake does not replay the overlay. An aborted sleep explicitly restores
      * it through app_manager_charging_screen_resume(). */

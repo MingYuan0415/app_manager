@@ -21,6 +21,11 @@
 - 页面上下文访问器：`app_manager_this_page_memory()` / `app_manager_this_page_userdata()` / `app_manager_this_page_screen()` / `app_manager_this_page_arguments()` / `app_manager_this_page_report_cleanup_error()`。
 - Screen 控制：`app_manager_screen_suspend()` / `app_manager_screen_resume()` / `app_manager_screen_is_suspended()`、`app_manager_display_commit_initial()`、`app_manager_startup_commit()`、`app_manager_screen_set_brightness()` / `app_manager_screen_set_brightness_temp()` / `app_manager_screen_get_brightness()`、`app_manager_factory_reset_persisted_state()`。
 - 输入与 PM：`app_manager_input_inject()`，以及 `app_manager_pm_*` 请求、通知（含后台唤醒）、状态、超时/待机延迟、待机能力查询与 standby commit 钩子。
+- `app_manager_config_t` 可用 `battery_ops` 报告已提交的前台应用变化并获取缓存的提醒和充电时间估计。
+  电量计参数未匹配时，充电页提示「电量仅供参考」并隐藏预计充满时间。
+  亮屏时可显示最长 4 秒的非模态提醒，点击进入 `settings/battery`。
+  PM 的 `saving` 回调生效时将亮度限制在 40% 以内，最多 10 秒变暗、20 秒熄屏、
+  熄屏后 5 秒待机。已保存的亮度、更短的延迟和「从不」设置均保留。
 - Registry：`app_manager_builtin_discover()` / `app_manager_builtin_list_open()` / `app_manager_builtin_list_get_next()` / `app_manager_builtin_has_app()`；导出宏 `APP_MANAGER_APP_EXPORT` / `APP_MANAGER_APP_EXPORT_META` / `APP_MANAGER_APP_EXPORT_META_CARD`。
 - UI 与资源：`app_manager_ui_post()` / `app_manager_ui_call()` / `app_manager_get_ui_dispatch_fn()`、`app_manager_get_font()`、`app_manager_get_image()` 和 `app_manager_get_sized_image()`。后者按设计尺寸选取原尺寸资源，未命中时回退到主图。
 

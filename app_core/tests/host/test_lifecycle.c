@@ -1037,11 +1037,11 @@ static void _test_configuration_validation(void)
     };
     assert(app_manager_lifecycle_configure(
                APP_MANAGER_MAX_RESIDENT_APPS + 1U,
-               APP_MANAGER_RESIDENT_REJECT, NULL, NULL, NULL, NULL) ==
+               APP_MANAGER_RESIDENT_REJECT, NULL, NULL, NULL, NULL, NULL) ==
            ESP_ERR_INVALID_ARG);
     assert(app_manager_lifecycle_configure(
                2U, APP_MANAGER_RESIDENT_REJECT,
-               &invalid, NULL, NULL, NULL) == ESP_ERR_INVALID_ARG);
+               &invalid, NULL, NULL, NULL, NULL) == ESP_ERR_INVALID_ARG);
     app_manager_transition_t none =
     {
         .effect = APP_MANAGER_TRANSITION_NONE,
@@ -1049,10 +1049,10 @@ static void _test_configuration_validation(void)
     };
     assert(app_manager_lifecycle_configure(
                4U, APP_MANAGER_RESIDENT_REJECT,
-               &none, NULL, NULL, NULL) == ESP_OK);
+               &none, NULL, NULL, NULL, NULL) == ESP_OK);
     assert(app_manager_lifecycle_configure(
                4U, APP_MANAGER_RESIDENT_EVICT_OLDEST_BACKGROUND,
-               NULL, NULL, NULL, NULL) == ESP_OK);
+               NULL, NULL, NULL, NULL, NULL) == ESP_OK);
 }
 
 static void _test_run_and_page_navigation(void)

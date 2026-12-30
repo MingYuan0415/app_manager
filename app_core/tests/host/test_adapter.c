@@ -1286,10 +1286,11 @@ esp_err_t app_manager_lifecycle_configure(
     const app_manager_transition_t *app_forward,
     const app_manager_transition_t *app_back,
     const app_manager_transition_t *page_forward,
-    const app_manager_transition_t *page_back)
+    const app_manager_transition_t *page_back,
+    void (*foreground)(const char *app_id))
 {
     _mock_observe_initializing_or_deinitializing();
-    if (max_resident_apps != 0U || policy != APP_MANAGER_RESIDENT_REJECT ||
+    if (foreground != NULL || max_resident_apps != 0U || policy != APP_MANAGER_RESIDENT_REJECT ||
             app_forward == NULL || app_back == NULL ||
             page_forward == NULL || page_back == NULL ||
             s_live.registry == 0 || s_live.presentation == 0 ||
