@@ -47,7 +47,9 @@ The opaque `*_TINT` variants supply selected and status backgrounds.
   design box with `FIT`, yielding 96 × 96 px on S3 and 83 × 83 px on P4.
 - The seven theme roles share one MTF2 pack derived from Noto Sans SC 2.04
   at weight 400. Its [coverage](font-ranges.txt) spans 28,123 Unicode code
-  points. The pack embeds the [copyright notice and OFL 1.1](font-OFL.txt).
+  points. The host encoder fits quadratic curves and adjusts grid coordinates
+  for the 27,558 Han characters only. Other characters keep their quantized
+  outlines. The pack embeds the [copyright notice and OFL 1.1](font-OFL.txt).
   [Third-party notices](THIRD_PARTY_NOTICES.md) identify the source and changes.
 - Built-in LVGL themes are disabled in `sdkconfig.defaults`. `src/app_theme_lvgl.c`
   compiles the project-owned `src/lv_theme_default_local.inc` copy of the pinned
@@ -65,7 +67,8 @@ Run these commands from the MTFont checkout with `SOURCE` set to the original
 variable font and `THEME` set to the absolute path of this component.
 
 ```sh
-python -m mtfont build "$SOURCE" --weight 400 --grid 320 --compact \
+python -m mtfont build "$SOURCE" --weight 400 --grid 320 \
+  --fit-ranges U+3400-U+4DBF,U+4E00-U+9FFF \
   --ranges "$(cat "$THEME/font-ranges.txt")" --notice "$THEME/font-OFL.txt" \
   -o "$THEME/assets/font.mtf"
 python -m mtfont verify "$THEME/assets/font.mtf"

@@ -2,7 +2,8 @@
 
 MicroTech Sans SC is a modified version of Noto Sans SC 2.04.
 Static weight 400, 28,123 Unicode code points, 320 units per em for
-outline coordinates. Converted to MTF2 with MTFont.
+outline coordinates. MTFont simplifies quadratic curves and adjusts
+grid coordinates in the selected Han ranges. Converted to MTF2.
 
 This Font Software is licensed under the SIL Open Font License,
 Version 1.1.

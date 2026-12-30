@@ -35,7 +35,8 @@ contains the original copyright notice, reserved font name, modification
 details and license. The same text is in the MTF2 metadata.
 
 MTFont selects the [listed Unicode ranges](font-ranges.txt), instantiates
-weight 400, quantizes outline coordinates to 320 units per em and encodes
-the result as an MTF2 pack. The source file has SHA-256
+weight 400 and quantizes outline coordinates to 320 units per em. It fits
+quadratic curves and refines grid coordinates in the Basic and Extension A
+Han ranges before encoding the MTF2 pack. The source file has SHA-256
 `763146584cf0710223441356b4395e279021b0806c196614377a7a0174ae074a`.
 See the [upstream license](https://github.com/google/fonts/blob/main/ofl/notosanssc/OFL.txt).
