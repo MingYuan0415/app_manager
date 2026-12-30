@@ -39,6 +39,9 @@ typedef struct app_manager_presentation_state
     void *completion_context;
 #if APP_MANAGER_PRESENTATION_SNAPSHOT_ENABLED
     bool snapshot_running;
+#if CONFIG_APP_MANAGER_LVGL_PPA_ACCEL
+    bool snapshot_native_fade;
+#endif
     uint32_t snapshot_width;
     uint32_t snapshot_height;
     void *snapshot_data[2];
@@ -106,6 +109,13 @@ static void _presentation_snapshot_release(void)
     {
         lv_obj_delete(s_presentation.snapshot_overlay);
     }
+#if CONFIG_APP_MANAGER_LVGL_PPA_ACCEL
+    if (s_presentation.snapshot_native_fade)
+    {
+        lv_display_set_color_format(s_presentation.display, LV_COLOR_FORMAT_RGB565_SWAPPED);
+        s_presentation.snapshot_native_fade = false;
+    }
+#endif
     s_presentation.snapshot_overlay = NULL;
     s_presentation.snapshot_from_image = NULL;
     s_presentation.snapshot_to_image = NULL;
@@ -351,6 +361,17 @@ static void _presentation_snapshot_prepare_images(app_manager_transition_effect_
         return;
     }
 
+#if CONFIG_APP_MANAGER_LVGL_PPA_ACCEL
+    /* The adapter's PPA handler blends native RGB565. Both formats use the
+     * same packed buffers. Restore panel order on completion or rollback so
+     * opaque transitions can still copy rows without a swap on each flush. */
+    if (effect == APP_MANAGER_TRANSITION_FADE)
+    {
+        s_presentation.snapshot_native_fade = true;
+        lv_display_set_color_format(s_presentation.display, LV_COLOR_FORMAT_RGB565);
+        return;
+    }
+#endif
     const size_t opaque_count = effect == APP_MANAGER_TRANSITION_FADE ? 1U : 2U;
     for (size_t index = 0; index < opaque_count; ++index)
     {

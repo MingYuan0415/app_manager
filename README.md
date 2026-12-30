@@ -1143,15 +1143,21 @@ rounds the transaction limit to 4,092 B, so up to 8,184 B of pixel data can
 occupy internal DMA bounce buffers at once, excluding allocator overhead.
 The S3 path uses neither PSRAM direct DMA nor a periodic SPI fence.
 
-ESP-Mosaico uses two 160-row PSRAM draw buffers (307,200 B total) with
-direct DMA. A full 480-row frame takes three strips. Each 153,600 B strip
-fits the five transaction slots of the Mosaico QSPI queue.
+ESP-Mosaico uses two 480-row PSRAM draw buffers (921,600 B total) with
+direct DMA. LVGL renders only invalidated regions. A full-screen update
+fits in a single bitmap submission. The [BSP display port](../bsp/README.md)
+uses the panel TE signal to time each submission. While DMA reads one
+buffer, LVGL can render into the other. The adapter still releases the
+submitted buffer on transfer completion.
 
-With software support for `RGB565_SWAPPED`, ESP32-S3 and ESP32-S31 firmware
-draw in panel byte order so the adapter skips its full-strip byte swap.
-Opaque snapshots convert to panel order in place once before animation.
-The FADE target stays in native RGB565 for blending. P4 and the simulator
-keep native RGB565 draw buffers.
+With `RGB565_SWAPPED` enabled, ESP32-S3 and ESP32-S31 normally draw in
+panel byte order. Opaque snapshots convert to panel order once before
+animation. A FADE target stays in native RGB565. On S31 with
+`CONFIG_APP_MANAGER_LVGL_PPA_ACCEL` (the default), both FADE snapshots
+and the draw buffers use native RGB565 for hardware blending. The adapter
+swaps the result for the panel. Completion, early exit and fallback all
+restore panel byte order. P4 and the simulator keep native RGB565 draw
+buffers.
 
 `CONFIG_APP_MANAGER_DISPLAY_DIAGNOSTICS` enables device measurements during
 development. The simulator mirrors the configuration and returns

@@ -179,6 +179,11 @@ static esp_err_t _app_adapter_draw_bitmap(lv_display_t *display,
         const void *color_map, void *user_ctx)
 {
     (void)user_ctx;
+    const bsp_display_te_config_t *te = &s_display_port->te;
+    if (te->enabled && te->wait_for_window != NULL)
+    {
+        te->wait_for_window(x_end - x_start, y_start, y_end);
+    }
     return _app_adapter_submit_bitmap(display, panel, x_start, y_start,
                                       x_end, y_end, color_map);
 }
@@ -1195,11 +1200,13 @@ static bool _app_adapter_display_port_equal(const bsp_display_port_t *left,
            left->transport.bits_per_pixel ==
            right->transport.bits_per_pixel &&
            left->transport.x_alignment == right->transport.x_alignment &&
+           left->transport.y_alignment == right->transport.y_alignment &&
            left->transport.psram_dma_direct ==
            right->transport.psram_dma_direct &&
            left->te.enabled == right->te.enabled &&
            left->te.gpio_num == right->te.gpio_num &&
-           left->te.intr_type == right->te.intr_type;
+           left->te.intr_type == right->te.intr_type &&
+           left->te.wait_for_window == right->te.wait_for_window;
 }
 
 static bool _app_adapter_transition_equal(
@@ -1363,43 +1370,54 @@ static void _app_adapter_reset_runtime(void)
                           memory_order_release);
 }
 
+static void _app_adapter_round_axis(int32_t *first, int32_t *last,
+                                    int32_t size, int32_t alignment)
+{
+    if (alignment > 1)
+    {
+        const int32_t end = LV_MIN(size - 1, *last);
+        *first = LV_MAX(0, *first) / alignment * alignment;
+        *last = LV_MIN(size - 1, (end / alignment + 1) * alignment - 1);
+    }
+}
+
 static void _app_adapter_round_area(lv_area_t *area, void *context)
 {
     const bsp_display_port_t *port = context;
-    const int32_t alignment = port->transport.x_alignment;
-    area->x1 = LV_MAX(0, area->x1 / alignment * alignment);
-    area->x2 = LV_MIN(port->width - 1, (area->x2 + alignment) / alignment * alignment - 1);
+    _app_adapter_round_axis(&area->x1, &area->x2, port->width, port->transport.x_alignment);
+    _app_adapter_round_axis(&area->y1, &area->y2, port->height, port->transport.y_alignment);
 }
 
 static esp_err_t _app_adapter_register_display(
     const bsp_display_port_t *display_port)
 {
-    const bool te_enabled = display_port->te.enabled;
+    const bool adapter_te = display_port->te.enabled && display_port->te.wait_for_window == NULL;
     esp_lv_adapter_display_config_t display_config =
     {
-        .panel = te_enabled ? &s_panel_proxy : display_port->panel,
+        .panel = adapter_te ? &s_panel_proxy : display_port->panel,
         .panel_io = display_port->panel_io,
         .profile = {
             .interface = ESP_LV_ADAPTER_PANEL_IF_OTHER,
             .rotation = ESP_LV_ADAPTER_ROTATE_0,
             .hor_res = display_port->width,
             .ver_res = display_port->height,
-            .buffer_height = APP_ADAPTER_PARTIAL_BUFFER_HEIGHT,
+            /* Keep partial rendering with board TE, but prepare a large
+             * invalidation completely before reserving its scan window. */
+            .buffer_height = display_port->te.enabled ? display_port->height :
+            APP_ADAPTER_PARTIAL_BUFFER_HEIGHT,
             .use_psram = true,
 #if CONFIG_APP_MANAGER_LVGL_PPA_ACCEL
             .enable_ppa_accel = true,
 #endif
-            .require_double_buffer = true,
+            .require_double_buffer = !adapter_te,
             .mono_layout = ESP_LV_ADAPTER_MONO_LAYOUT_NONE,
         },
         .tear_avoid_mode = ESP_LV_ADAPTER_TEAR_AVOID_MODE_DEFAULT,
         .te_sync = ESP_LV_ADAPTER_TE_SYNC_DISABLED(),
     };
-    if (te_enabled)
+    if (adapter_te)
     {
         s_panel_proxy_delegate = display_port->panel;
-        display_config.profile.buffer_height = display_port->height;
-        display_config.profile.require_double_buffer = false;
         display_config.tear_avoid_mode =
             ESP_LV_ADAPTER_TEAR_AVOID_MODE_TE_SYNC;
         display_config.te_sync = (esp_lv_adapter_te_sync_config_t)
@@ -1420,7 +1438,7 @@ static esp_err_t _app_adapter_register_display(
     {
         return ESP_FAIL;
     }
-    if (display_port->transport.x_alignment > 1U)
+    if (display_port->transport.x_alignment > 1U || display_port->transport.y_alignment > 1U)
     {
         esp_err_t result = esp_lv_adapter_set_area_rounder_cb(
                                s_display, _app_adapter_round_area, (void *)display_port);
@@ -1435,7 +1453,7 @@ static esp_err_t _app_adapter_register_display(
           (unsigned)display_config.profile.buffer_height,
           (unsigned)display_config.profile.enable_ppa_accel);
 
-    if (te_enabled)
+    if (adapter_te)
     {
         return ESP_OK;
     }

@@ -70,13 +70,15 @@ config APP_MANAGER_LVGL_PARTIAL_BUFFER_HEIGHT
         divides the 480-row screen evenly.
 
 config APP_MANAGER_LVGL_PPA_ACCEL
-    bool "Accelerate LVGL RGB565 fills and blends with the P4 PPA"
-    depends on IDF_TARGET_ESP32P4 && LV_USE_DRAW_SW && !LV_USE_PPA
+    bool "Accelerate LVGL RGB565 fills and blends with the PPA"
+    depends on IDF_TARGET_ESP32P4 || IDF_TARGET_ESP32S31
+    depends on LV_USE_DRAW_SW && !LV_USE_PPA
     depends on LV_OS_NONE || LV_DRAW_SW_DRAW_UNIT_CNT = 1
     default y
     help
         Use esp_lvgl_adapter's PPA blend handler with one software draw unit.
         The adapter handles small or unsupported operations in software.
+        On S31, fade snapshots use native RGB565 for hardware blending.
         Disable to measure the software path at the same buffer height.
 
 config APP_MANAGER_MTFONT_CACHE_SLOTS

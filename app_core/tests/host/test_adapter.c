@@ -173,6 +173,7 @@ static size_t s_event_count;
 static unsigned s_touch_notifications;
 static esp_err_t s_draw_bitmap_result;
 static unsigned s_panel_draw_calls;
+static unsigned s_te_wait_calls;
 static unsigned s_fence_calls;
 static unsigned s_display_commit_calls;
 static unsigned s_draw_callback_registrations;
@@ -331,6 +332,7 @@ static void _mock_reset(void)
     s_touch_notifications = 0;
     s_draw_bitmap_result = ESP_OK;
     s_panel_draw_calls = 0;
+    s_te_wait_calls = 0;
     s_fence_calls = 0;
     s_display_commit_calls = 0;
     s_draw_callback_registrations = 0;
@@ -660,14 +662,15 @@ static esp_err_t _panel_draw_bitmap(esp_lcd_panel_t *panel,
                                     int x_end, int y_end,
                                     const void *color_data)
 {
-    (void)x_start;
-    (void)y_start;
-    (void)x_end;
-    (void)y_end;
     (void)color_data;
     if (panel != &s_panel)
     {
         s_contract_error = true;
+    }
+    if (s_display_port.te.enabled && s_display_port.te.wait_for_window != NULL)
+    {
+        CHECK(s_te_wait_calls == s_panel_draw_calls + 1U);
+        CHECK(x_start == 4 && x_end == 20 && y_start == 6 && y_end == 14);
     }
     s_panel_draw_calls++;
     return s_draw_bitmap_result;
@@ -736,7 +739,9 @@ lv_display_t *esp_lv_adapter_register_display(
     const esp_lv_adapter_display_config_t *config)
 {
     _mock_observe_initializing_or_deinitializing();
-    const bool te_config_valid = s_display_port.te.enabled ?
+    const bool adapter_te = s_display_port.te.enabled &&
+                            s_display_port.te.wait_for_window == NULL;
+    const bool te_config_valid = adapter_te ?
                                  config != NULL &&
                                  config->tear_avoid_mode ==
                                  ESP_LV_ADAPTER_TEAR_AVOID_MODE_TE_SYNC &&
@@ -761,19 +766,16 @@ lv_display_t *esp_lv_adapter_register_display(
                                  ESP_LV_ADAPTER_TEAR_AVOID_MODE_DEFAULT &&
                                  config->te_sync.gpio_num == -1;
     const bool panel_valid = config != NULL &&
-                             (s_display_port.te.enabled ?
+                             (adapter_te ?
                               config->panel != NULL &&
                               config->panel != s_display_port.panel &&
                               config->panel->draw_bitmap != NULL :
                               config->panel == s_display_port.panel);
+    const unsigned expected_height = s_display_port.te.enabled ? s_display_port.height :
+                                     CONFIG_APP_MANAGER_LVGL_PARTIAL_BUFFER_HEIGHT;
     const bool profile_valid = config != NULL &&
-                               (s_display_port.te.enabled ?
-                                config->profile.buffer_height ==
-                                s_display_port.height &&
-                                !config->profile.require_double_buffer :
-                                config->profile.buffer_height ==
-                                CONFIG_APP_MANAGER_LVGL_PARTIAL_BUFFER_HEIGHT &&
-                                config->profile.require_double_buffer);
+                               config->profile.buffer_height == expected_height &&
+                               config->profile.require_double_buffer == !adapter_te;
     if (config == NULL || !panel_valid ||
             config->panel_io != s_display_port.panel_io ||
             config->profile.hor_res != s_display_port.width ||
@@ -993,7 +995,7 @@ void lv_refr_now(lv_display_t *display)
     else if (s_draw_callbacks.custom_draw_bitmap != NULL)
     {
         (void)s_draw_callbacks.custom_draw_bitmap(display, s_registered_panel,
-                0, 0, 16, 8, NULL, NULL);
+                4, 6, 20, 14, NULL, NULL);
     }
 }
 
@@ -2082,13 +2084,14 @@ static void _test_disabled_te_uses_default_mode(void)
     s_display_port.width = 480;
     s_display_port.height = 480;
     s_display_port.transport.kind = BSP_DISPLAY_TRANSPORT_QSPI;
-    s_display_port.transport.clock_hz = 40000000U;
+    s_display_port.transport.clock_hz = 48000000U;
     s_display_port.transport.data_lines = 4U;
     s_display_port.transport.max_transfer_lines = 30U;
     s_display_port.transport.dma_max_full_lines = 30U;
-    s_display_port.transport.transaction_queue_depth = 5U;
+    s_display_port.transport.transaction_queue_depth = 15U;
     s_display_port.transport.psram_dma_direct = true;
     s_display_port.transport.x_alignment = 4U;
+    s_display_port.transport.y_alignment = 2U;
 #endif
     s_display_port.te.enabled = false;
 
@@ -2105,7 +2108,7 @@ static void _test_disabled_te_uses_default_mode(void)
     s_area_rounder_cb(&area, s_area_rounder_user_data);
     CHECK(area.x1 == 472);
     CHECK(area.x2 == 479);
-    CHECK(area.y1 == 479);
+    CHECK(area.y1 == 478);
     CHECK(area.y2 == 479);
 #endif
     s_draw_bitmap_result = ESP_FAIL;
@@ -2138,6 +2141,60 @@ static void _test_te_profile_uses_proxy_and_disables_startup_touch(void)
 
     CHECK(app_manager_deinit() == ESP_OK);
     _check_clean_state();
+}
+
+static void _wait_for_window(uint16_t width, uint16_t y_start, uint16_t y_end)
+{
+    CHECK(s_ui_worker && width == 16U && y_start == 6U && y_end == 14U);
+    ++s_te_wait_calls;
+}
+
+static void _test_board_managed_te_waits_before_draw(void)
+{
+    const bsp_display_port_t saved_port = s_display_port;
+    _mock_reset();
+    s_display_port.te.wait_for_window = _wait_for_window;
+    app_manager_config_t config = _make_config();
+
+    CHECK(app_manager_init(&config) == ESP_OK);
+    CHECK(s_registered_panel == &s_panel);
+    CHECK(s_registered_tear_mode ==
+          ESP_LV_ADAPTER_TEAR_AVOID_MODE_DEFAULT);
+    CHECK(s_draw_callbacks.custom_draw_bitmap != NULL);
+    CHECK(s_draw_callback_registrations == 1U);
+
+    s_draw_bitmap_result = ESP_FAIL;
+    CHECK(app_manager_display_commit_initial() == ESP_FAIL);
+    CHECK(s_te_wait_calls == 1U);
+    CHECK(s_panel_draw_calls == 1U);
+    CHECK(s_display_commit_calls == 0U);
+    CHECK(!s_touch_enabled);
+    CHECK(app_manager_display_enable_startup_touch() ==
+          ESP_ERR_INVALID_STATE);
+
+    s_draw_bitmap_result = ESP_OK;
+    CHECK(app_manager_display_commit_initial() == ESP_OK);
+    CHECK(s_te_wait_calls == 2U);
+    CHECK(s_panel_draw_calls == 2U);
+    CHECK(app_manager_init(&config) == ESP_OK);
+    s_display_port.te.wait_for_window = NULL;
+    CHECK(app_manager_init(&config) == ESP_ERR_INVALID_STATE);
+    s_display_port.te.wait_for_window = _wait_for_window;
+    CHECK(s_display_commit_calls == 1U);
+    CHECK(app_manager_deinit() == ESP_OK);
+    _check_clean_state();
+
+    _mock_reset();
+    s_display_port.te.enabled = false;
+    config = _make_config();
+    CHECK(app_manager_init(&config) == ESP_OK);
+    CHECK(s_registered_panel == &s_panel);
+    CHECK(app_manager_display_commit_initial() == ESP_OK);
+    CHECK(s_te_wait_calls == 0U);
+    CHECK(s_panel_draw_calls == 1U);
+    CHECK(app_manager_deinit() == ESP_OK);
+    _check_clean_state();
+    s_display_port = saved_port;
 }
 
 static void _test_te_register_failure_clears_proxy_after_deinit(void)
@@ -2213,6 +2270,80 @@ static void _test_x_alignment_registers_area_rounder(void)
 
     CHECK(app_manager_deinit() == ESP_OK);
     _check_clean_state();
+}
+
+static void _test_mosaico_partial_areas(void)
+{
+    _mock_reset();
+    const bsp_display_port_t saved_port = s_display_port;
+    s_display_port.width = 480;
+    s_display_port.height = 480;
+    s_display_port.te.wait_for_window = _wait_for_window;
+    s_display_port.transport.x_alignment = 4U;
+    s_display_port.transport.y_alignment = 2U;
+    app_manager_config_t config = _make_config();
+    CHECK(app_manager_init(&config) == ESP_OK);
+    CHECK(s_area_rounder_cb != NULL && s_area_rounder_user_data != NULL);
+
+    /* Inclusive bounds, including successive 32x32 bubble positions. */
+    const lv_area_t cases[][2] =
+    {
+        {{5, 3, 10, 8}, {4, 2, 11, 9}},
+        {{479, 479, 479, 479}, {476, 478, 479, 479}},
+        {{-3, -5, 10, 8}, {0, 0, 11, 9}},
+        {{5, 3, 36, 34}, {4, 2, 39, 35}},
+        {{38, 35, 69, 66}, {36, 34, 71, 67}},
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
+    {
+        lv_area_t area = cases[i][0];
+        const lv_area_t expected = cases[i][1];
+        for (int pass = 0; pass < 2; ++pass)
+        {
+            s_area_rounder_cb(&area, s_area_rounder_user_data);
+            CHECK(area.x1 == expected.x1 && area.x2 == expected.x2);
+            CHECK(area.y1 == expected.y1 && area.y2 == expected.y2);
+        }
+    }
+
+    s_display_port.transport.y_alignment = 4U;
+    CHECK(app_manager_init(&config) == ESP_ERR_INVALID_STATE);
+    s_display_port.transport.y_alignment = 2U;
+    CHECK(app_manager_init(&config) == ESP_OK);
+    CHECK(s_area_rounder_registrations == 1U);
+    CHECK(app_manager_deinit() == ESP_OK);
+    _check_clean_state();
+    s_display_port = saved_port;
+}
+
+static void _test_y_alignment_cases(void)
+{
+    _mock_reset();
+    const bsp_display_port_t saved_port = s_display_port;
+    s_display_port.te.enabled = false;
+    s_display_port.transport.x_alignment = 0U;
+    s_display_port.transport.y_alignment = 2U;
+    app_manager_config_t config = _make_config();
+
+    CHECK(app_manager_init(&config) == ESP_OK);
+    CHECK(s_calls[MOCK_SET_AREA_ROUNDER] == 1U);
+    CHECK(s_area_rounder_cb != NULL);
+    lv_area_t area = {.x1 = 5, .y1 = 3, .x2 = 10, .y2 = 8};
+    s_area_rounder_cb(&area, s_area_rounder_user_data);
+    CHECK(area.x1 == 5 && area.y1 == 2 && area.x2 == 10 && area.y2 == 9);
+    CHECK(app_manager_deinit() == ESP_OK);
+    _check_clean_state();
+
+    _mock_reset();
+    s_display_port.transport.y_alignment = 1U;
+    config = _make_config();
+    CHECK(app_manager_init(&config) == ESP_OK);
+    CHECK(s_calls[MOCK_SET_AREA_ROUNDER] == 0U);
+    CHECK(s_area_rounder_registrations == 0U);
+    CHECK(s_area_rounder_cb == NULL);
+    CHECK(app_manager_deinit() == ESP_OK);
+    _check_clean_state();
+    s_display_port = saved_port;
 }
 
 static void _test_area_rounder_failure_unwinds(void)
@@ -3028,9 +3159,12 @@ int main(void)
     _test_semantic_image_resources();
     _test_disabled_te_uses_default_mode();
     _test_te_profile_uses_proxy_and_disables_startup_touch();
+    _test_board_managed_te_waits_before_draw();
     _test_te_register_failure_clears_proxy_after_deinit();
     _test_x_alignment_zero_skips_area_rounder();
     _test_x_alignment_registers_area_rounder();
+    _test_mosaico_partial_areas();
+    _test_y_alignment_cases();
     _test_area_rounder_failure_unwinds();
 #if CONFIG_APP_MANAGER_DISPLAY_DIAGNOSTICS
     _test_diagnostics_bitmap_display_contract();

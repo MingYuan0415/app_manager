@@ -114,8 +114,11 @@ the display. Hardware POWER is excluded from key bindings and injection.
 The background-wake notification completes a standby cycle without
 lighting the display. Mosaico supports standby.
 
-The display port's `x_alignment` expands LVGL partial refresh rectangles
-outward to horizontal pixel boundaries, in groups of four on CO5300.
+The display port's `x_alignment` and `y_alignment` expand LVGL partial refresh
+rectangles outward to horizontal and vertical pixel boundaries, clipped to the
+screen. With TE enabled and a `wait_for_window` callback, partial refresh is
+preserved and the port waits just before panel submission. With TE enabled and
+a NULL callback, the adapter's full-frame path is used.
 
 ## Test Boundary
 

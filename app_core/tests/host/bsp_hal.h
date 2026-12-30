@@ -27,6 +27,7 @@ typedef struct bsp_display_transport
     uint8_t bits_per_pixel;
     uint8_t x_alignment;
     bool psram_dma_direct;
+    uint8_t y_alignment;
 } bsp_display_transport_t;
 
 /** @brief Host representation of physical TE synchronization parameters. */
@@ -35,6 +36,7 @@ typedef struct bsp_display_te_config
     bool enabled;
     int gpio_num;
     int intr_type;
+    void (*wait_for_window)(uint16_t width, uint16_t y_start, uint16_t y_end);
 } bsp_display_te_config_t;
 
 /** @brief Host representation of the board display handles. */
