@@ -45,7 +45,7 @@ The opaque `*_TINT` variants supply selected and status backgrounds.
 - `resource_manifest.cmake` registers [MicroTech Sans SC](assets/font.mtf) and
   the charging icon (`0x57D0`, `assets/charging.svg`). The icon uses a 96-unit
   design box with `FIT`, yielding 96 × 96 px on S3 and 83 × 83 px on P4.
-- The seven theme roles share one MTF1 pack derived from Noto Sans SC 2.04
+- The seven theme roles share one MTF2 pack derived from Noto Sans SC 2.04
   at weight 400. Its [coverage](font-ranges.txt) spans 28,123 Unicode code
   points. The pack embeds the [copyright notice and OFL 1.1](font-OFL.txt).
   [Third-party notices](THIRD_PARTY_NOTICES.md) identify the source and changes.
@@ -65,7 +65,7 @@ Run these commands from the MTFont checkout with `SOURCE` set to the original
 variable font and `THEME` set to the absolute path of this component.
 
 ```sh
-python -m mtfont build "$SOURCE" --weight 400 --grid 320 \
+python -m mtfont build "$SOURCE" --weight 400 --grid 320 --compact \
   --ranges "$(cat "$THEME/font-ranges.txt")" --notice "$THEME/font-OFL.txt" \
   -o "$THEME/assets/font.mtf"
 python -m mtfont verify "$THEME/assets/font.mtf"

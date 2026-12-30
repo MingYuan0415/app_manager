@@ -32,10 +32,10 @@ SOFTWARE.
 [assets/font.mtf](assets/font.mtf) is a modified version of Noto Sans SC 2.04
 distributed under the SIL Open Font License 1.1. [font-OFL.txt](font-OFL.txt)
 contains the original copyright notice, reserved font name, modification
-details and license. The same text is in the MTF1 metadata.
+details and license. The same text is in the MTF2 metadata.
 
 MTFont selects the [listed Unicode ranges](font-ranges.txt), instantiates
 weight 400, quantizes outline coordinates to 320 units per em and encodes
-the result as an MTF1 pack. The source file has SHA-256
+the result as an MTF2 pack. The source file has SHA-256
 `763146584cf0710223441356b4395e279021b0806c196614377a7a0174ae074a`.
 See the [upstream license](https://github.com/google/fonts/blob/main/ofl/notosanssc/OFL.txt).

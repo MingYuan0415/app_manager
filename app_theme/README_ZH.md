@@ -28,7 +28,7 @@
 - CMake：`REQUIRES lvgl__lvgl`。
 - `resource_manifest.cmake` 注册 [MicroTech Sans SC](assets/font.mtf) 和充电图标
   （`0x57D0`、`assets/charging.svg`）。图标以设计边长 96 应用 `FIT`，在 S3 上导出为 96 × 96 px，在 P4 上为 83 × 83 px。
-- 七档主题字体共用一个 MTF1 字包，源自 Noto Sans SC 2.04 的 400 字重。
+- 七档主题字体共用一个 MTF2 字包，源自 Noto Sans SC 2.04 的 400 字重。
   [字符范围](font-ranges.txt) 涵盖 28,123 个 Unicode 码点。
   字包内嵌[版权声明和 OFL 1.1](font-OFL.txt)，来源与修改说明见[第三方声明](THIRD_PARTY_NOTICES.md)。
 - `sdkconfig.defaults` 关闭 LVGL 内建主题；`src/app_theme_lvgl.c` 通过仅主题可见的控件掩码编译项目自有的固定版本 `src/lv_theme_default_local.inc` 默认主题副本，控件 Kconfig 保持开启，未使用控件由 `--gc-sections` 回收；本地副本固定为 LVGL 9.6，并在编译期检查版本。
@@ -41,7 +41,7 @@
 在 MTFont 仓库根目录运行以下命令。
 
 ```sh
-python -m mtfont build "$SOURCE" --weight 400 --grid 320 \
+python -m mtfont build "$SOURCE" --weight 400 --grid 320 --compact \
   --ranges "$(cat "$THEME/font-ranges.txt")" --notice "$THEME/font-OFL.txt" \
   -o "$THEME/assets/font.mtf"
 python -m mtfont verify "$THEME/assets/font.mtf"
