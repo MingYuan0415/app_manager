@@ -149,10 +149,6 @@ esp_err_t app_manager_input_inject(app_manager_key_t key,
         return ESP_ERR_INVALID_ARG;
     }
     const bool ai_key = app_manager_keymap_uses_ai();
-    if (ai_key && key == APP_MANAGER_KEY_POWER)
-    {
-        return ESP_ERR_NOT_SUPPORTED;
-    }
     /* Charging tracks the complete sequence even when the long edge is
      * forwarded to open the power menu. Short presses only dismiss it. */
     const bool charging = app_manager_charging_handle_key(key, event);

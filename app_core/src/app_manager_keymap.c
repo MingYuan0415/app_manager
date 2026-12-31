@@ -49,6 +49,11 @@ static const app_manager_key_action_t s_ai_defaults[APP_MANAGER_KEY_COUNT]
         APP_MANAGER_KEY_ACTION_TASK_SWITCHER,
         APP_MANAGER_KEY_ACTION_POWER_MENU,
     },
+    [APP_MANAGER_KEY_POWER] = {
+        APP_MANAGER_KEY_ACTION_SCREEN_TOGGLE,
+        APP_MANAGER_KEY_ACTION_NONE,
+        APP_MANAGER_KEY_ACTION_NONE,
+    },
 };
 
 static atomic_bool s_ai_key;
@@ -241,15 +246,15 @@ void app_manager_keymap_load(void)
     size_t size = sizeof(blob);
     if (nv_storage_get_blob(NVS_KEY_KEYMAP, blob, &size) != ESP_OK ||
             size != sizeof(blob) ||
-            (blob[0] != (uint8_t)APP_MANAGER_KEYMAP_BLOB_VERSION &&
-             blob[0] != 1U))
+            blob[0] == 0U || blob[0] > APP_MANAGER_KEYMAP_BLOB_VERSION)
     {
         app_manager_keymap_reset_defaults_local();
         return;
     }
 
-    const bool migrate = blob[0] == 1U;
-    const unsigned limit = migrate ? APP_MANAGER_KEY_ACTION_POWER_MENU :
+    /* Before v3 Mosaico stored an unused POWER row even for custom AI bindings. */
+    const bool add_boot = app_manager_keymap_uses_ai() && blob[0] < 3U;
+    const unsigned limit = blob[0] == 1U ? APP_MANAGER_KEY_ACTION_POWER_MENU :
                            APP_MANAGER_KEY_ACTION_COUNT;
     app_manager_key_action_t loaded[APP_MANAGER_KEY_COUNT]
     [APP_MANAGER_KEY_GESTURE_COUNT];
@@ -266,16 +271,18 @@ void app_manager_keymap_load(void)
                 return;
             }
             app_manager_key_action_t action = (app_manager_key_action_t)value;
-            if (migrate && key == APP_MANAGER_KEY_POWER &&
-                    gesture == APP_MANAGER_KEY_GESTURE_LONG && action == APP_MANAGER_KEY_ACTION_NONE)
+            if (add_boot && key == APP_MANAGER_KEY_POWER)
+            {
+                action = s_ai_defaults[key][gesture];
+            }
+            else if (blob[0] == 1U && key == APP_MANAGER_KEY_POWER &&
+                     gesture == APP_MANAGER_KEY_GESTURE_LONG && action == APP_MANAGER_KEY_ACTION_NONE)
             {
                 action = APP_MANAGER_KEY_ACTION_POWER_MENU;
-                blob[offset - 1U] = (uint8_t)action;
             }
-            loaded[key][gesture] =
-                (!app_manager_keymap_uses_ai() || key != APP_MANAGER_KEY_POWER) &&
-                app_manager_keymap_action_supported(action) ?
-                action : APP_MANAGER_KEY_ACTION_NONE;
+            blob[offset - 1U] = (uint8_t)action;
+            loaded[key][gesture] = app_manager_keymap_action_supported(action) ?
+                                   action : APP_MANAGER_KEY_ACTION_NONE;
         }
     }
     for (size_t key = 0U; key < APP_MANAGER_KEY_COUNT; ++key)
@@ -284,7 +291,7 @@ void app_manager_keymap_load(void)
                               _keymap_pack(loaded[key]),
                               memory_order_release);
     }
-    if (migrate)
+    if (add_boot || blob[0] == 1U)
     {
         blob[0] = APP_MANAGER_KEYMAP_BLOB_VERSION;
         const esp_err_t err = nv_storage_set_blob(NVS_KEY_KEYMAP, blob, sizeof(blob));
@@ -402,10 +409,6 @@ esp_err_t app_manager_key_binding_get(app_manager_key_t key,
     {
         return ESP_ERR_INVALID_ARG;
     }
-    if (app_manager_keymap_uses_ai() && key == APP_MANAGER_KEY_POWER)
-    {
-        return ESP_ERR_NOT_SUPPORTED;
-    }
     *action = app_manager_keymap_get(key, gesture);
     return ESP_OK;
 }
@@ -428,10 +431,6 @@ esp_err_t app_manager_key_binding_set(app_manager_key_t key,
             action >= APP_MANAGER_KEY_ACTION_COUNT)
     {
         return ESP_ERR_INVALID_ARG;
-    }
-    if (app_manager_keymap_uses_ai() && key == APP_MANAGER_KEY_POWER)
-    {
-        return ESP_ERR_NOT_SUPPORTED;
     }
     if (!app_manager_keymap_action_supported(action))
     {

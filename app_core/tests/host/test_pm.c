@@ -2778,7 +2778,7 @@ int main(void)
     assert(bound == APP_MANAGER_KEY_ACTION_VOLUME_UP);
     assert(app_manager_control_deinit() == ESP_OK);
 
-    /* v1 migration maps only POWER long NONE to POWER_MENU and saves v2. */
+    /* v1 migration maps only POWER long NONE to POWER_MENU. */
     const size_t power_long_offset = 1U + (size_t)APP_MANAGER_KEY_POWER *
                                      APP_MANAGER_KEY_GESTURE_COUNT + APP_MANAGER_KEY_GESTURE_LONG;
     memset(s_nv_keymap, 0, sizeof(s_nv_keymap));
@@ -2820,14 +2820,14 @@ int main(void)
 
     /* Explicit v2 NONE is preserved rather than re-migrated. */
     memset(s_nv_keymap, 0, sizeof(s_nv_keymap));
-    s_nv_keymap[0] = APP_MANAGER_KEYMAP_BLOB_VERSION;
+    s_nv_keymap[0] = 2U;
     app_manager_keymap_load();
     assert(app_manager_keymap_get(APP_MANAGER_KEY_POWER,
                                   APP_MANAGER_KEY_GESTURE_LONG) ==
            APP_MANAGER_KEY_ACTION_NONE);
     app_manager_keymap_reset_defaults_local();
 
-    /* AI-key mode exposes only HOME gestures and rejects POWER binding access. */
+    /* Mosaico maps AI to HOME and BOOT to logical POWER. */
     s_nv_keymap_valid = false;
     s_nv_keymap_size = 0U;
     app_manager_config_t ai_config = key_config;
@@ -2835,8 +2835,6 @@ int main(void)
     ai_config.haptic_output = _haptic;
     ai_config.pm_callbacks.take_motion = _take_motion;
     assert(app_manager_control_init(&ai_config) == ESP_OK);
-    assert(app_manager_input_inject(APP_MANAGER_KEY_POWER,
-                                    APP_MANAGER_KEY_EVENT_DOWN) == ESP_ERR_NOT_SUPPORTED);
     assert(app_manager_display_enable_startup_touch() == ESP_OK);
     assert(app_manager_control_open_admission() == ESP_OK);
     bool haptics, raise, flip;
@@ -2886,18 +2884,13 @@ int main(void)
                                        APP_MANAGER_KEY_GESTURE_LONG,
                                        &bound) == ESP_OK);
     assert(bound == APP_MANAGER_KEY_ACTION_POWER_MENU);
-    for (int gesture = 0; gesture < APP_MANAGER_KEY_GESTURE_COUNT; gesture++)
-    {
-        assert(app_manager_key_binding_get(
-                   APP_MANAGER_KEY_POWER,
-                   (app_manager_key_gesture_t)gesture,
-                   &bound) == ESP_ERR_NOT_SUPPORTED);
-        assert(app_manager_key_binding_set(
-                   APP_MANAGER_KEY_POWER,
-                   (app_manager_key_gesture_t)gesture,
-                   APP_MANAGER_KEY_ACTION_SCREEN_TOGGLE) ==
-               ESP_ERR_NOT_SUPPORTED);
-    }
+    assert(app_manager_key_binding_get(APP_MANAGER_KEY_POWER,
+                                       APP_MANAGER_KEY_GESTURE_SINGLE, &bound) == ESP_OK);
+    assert(bound == APP_MANAGER_KEY_ACTION_SCREEN_TOGGLE);
+    assert(app_manager_keymap_get(APP_MANAGER_KEY_POWER, APP_MANAGER_KEY_GESTURE_DOUBLE) ==
+           APP_MANAGER_KEY_ACTION_NONE);
+    assert(app_manager_keymap_get(APP_MANAGER_KEY_POWER, APP_MANAGER_KEY_GESTURE_LONG) ==
+           APP_MANAGER_KEY_ACTION_NONE);
 
     /* A wake-only click does not run a rebound action; resetting restores the
      * AI defaults. */
@@ -2935,7 +2928,35 @@ int main(void)
     assert(bound == APP_MANAGER_KEY_ACTION_POWER_MENU);
     assert(app_manager_key_binding_get(APP_MANAGER_KEY_POWER,
                                        APP_MANAGER_KEY_GESTURE_SINGLE,
-                                       &bound) == ESP_ERR_NOT_SUPPORTED);
+                                       &bound) == ESP_OK);
+    assert(bound == APP_MANAGER_KEY_ACTION_SCREEN_TOGGLE);
+    _power_click_active();
+    wait_for_state(APP_MANAGER_PM_SCREEN_OFF);
+    _power_click_active();
+    wait_for_state(APP_MANAGER_PM_ACTIVE);
+    assert(app_manager_control_deinit() == ESP_OK);
+
+    /* Upgrade an AI-only profile, then explicitly disable BOOT across restart. */
+    memset(s_nv_keymap, 0, sizeof(s_nv_keymap));
+    s_nv_keymap[0] = 2U;
+    s_nv_keymap[1] = APP_MANAGER_KEY_ACTION_BACK;
+    s_nv_keymap_size = APP_MANAGER_KEYMAP_BLOB_SIZE;
+    s_nv_keymap_valid = true;
+    assert(app_manager_control_init(&ai_config) == ESP_OK);
+    assert(s_nv_keymap[0] == APP_MANAGER_KEYMAP_BLOB_VERSION);
+    assert(app_manager_keymap_get(APP_MANAGER_KEY_HOME, APP_MANAGER_KEY_GESTURE_SINGLE) ==
+           APP_MANAGER_KEY_ACTION_BACK);
+    assert(app_manager_keymap_get(APP_MANAGER_KEY_POWER, APP_MANAGER_KEY_GESTURE_SINGLE) ==
+           APP_MANAGER_KEY_ACTION_SCREEN_TOGGLE);
+    assert(app_manager_control_open_admission() == ESP_OK);
+    s_nv_keymap_valid = false;
+    assert(app_manager_key_binding_set(APP_MANAGER_KEY_POWER, APP_MANAGER_KEY_GESTURE_SINGLE,
+                                       APP_MANAGER_KEY_ACTION_NONE) == ESP_OK);
+    _wait_for_keymap_saved();
+    assert(app_manager_control_deinit() == ESP_OK);
+    assert(app_manager_control_init(&ai_config) == ESP_OK);
+    assert(app_manager_keymap_get(APP_MANAGER_KEY_POWER, APP_MANAGER_KEY_GESTURE_SINGLE) ==
+           APP_MANAGER_KEY_ACTION_NONE);
     assert(app_manager_control_deinit() == ESP_OK);
     _test_battery_saver(&config);
 

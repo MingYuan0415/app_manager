@@ -8,14 +8,14 @@
 #include <stdint.h>
 
 /** @brief Version stored in the persisted keymap blob. */
-#define APP_MANAGER_KEYMAP_BLOB_VERSION 2U
+#define APP_MANAGER_KEYMAP_BLOB_VERSION 3U
 /** @brief Version byte followed by one action byte per binding. */
 #define APP_MANAGER_KEYMAP_BLOB_SIZE \
     (1U + APP_MANAGER_KEY_COUNT * APP_MANAGER_KEY_GESTURE_COUNT)
 
 /** @brief Install the optional audio action callbacks and reset the snapshot. */
 void app_manager_keymap_init(const app_manager_key_action_ops_t *ops, bool ai_key);
-/** @brief Whether AI is the only software key for the active product. */
+/** @brief Whether the active product has AI and BOOT keys. */
 bool app_manager_keymap_uses_ai(void);
 /** @brief Load persisted bindings, falling back to defaults on any error. */
 void app_manager_keymap_load(void);

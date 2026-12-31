@@ -704,12 +704,12 @@ typed ops 的 `pause` 和 `stop` 直接返回 `esp_err_t`；未提供的回调�
 每个逻辑按键（`APP_MANAGER_KEY_HOME`、`APP_MANAGER_KEY_POWER`）的单击、双击和长按
 各绑定一个 `app_manager_key_action_t`：`NONE`、`HOME_DEFAULT`、`BACK`、`CONTROL_CENTER`、
 `TASK_SWITCHER`、`SCREEN_TOGGLE`、`BRIGHTNESS_UP`、`BRIGHTNESS_DOWN`、`VOLUME_UP`、
-`VOLUME_DOWN`、`MUTE_TOGGLE`、`POWER_MENU`。双键产品默认将 HOME 单击设为 `HOME_DEFAULT`、
+`VOLUME_DOWN`、`MUTE_TOGGLE`、`POWER_MENU`。S3 和 P4 默认将 HOME 单击设为 `HOME_DEFAULT`、
 双击设为 `TASK_SWITCHER`、长按设为 `NONE`。POWER 单击、双击、长按分别对应
 `SCREEN_TOGGLE`、`NONE` 和 `POWER_MENU`。
 
-Mosaico 只将 AI 键映射到逻辑 HOME，默认单击、双击、长按分别对应
-`HOME_DEFAULT`、`TASK_SWITCHER`、`POWER_MENU`。息屏后首次按 AI 只唤醒屏幕。
+Mosaico 将 AI 键映射到逻辑 HOME，默认单击、双击、长按分别对应
+`HOME_DEFAULT`、`TASK_SWITCHER`、`POWER_MENU`。BOOT 键映射到逻辑 POWER，默认单击为 `SCREEN_TOGGLE`，双击和长按均为 `NONE`。熄屏后首次按任一键唤醒屏幕并消费本次单击。
 硬件 POWER 不参与软件绑定和事件注入。该产品支持 CPU 待机。后台唤醒时保持熄屏并重新计算待机延时。启用抬腕亮屏后，确认抬腕即可唤醒显示。
 
 `HOME_DEFAULT` 是情境相关的 HOME 单击动作：任务切换器可见时提交
@@ -722,12 +722,13 @@ Mosaico 只将 AI 键映射到逻辑 HOME，默认单击、双击、长按分别
 其余情况为当前 App 提交 `APP_MANAGER_NAV_OP_BACK`。首次开机的独占流程期间按键动作
 被抑制。
 
-电源菜单接管 Sys Layer 并保持亮屏。执行前，短按 HOME 或 POWER 可关闭菜单。
+电源菜单接管 Sys Layer 并保持亮屏。菜单提示松开当前按键，松开后才可选择操作。执行前，短按 HOME 或 POWER 可关闭菜单。
 点选「关机」或「重启」后进入二次确认。确认后以常规保存规则暂停前台页面，
 等 app-control 完成已排队的设置写入，再通过 `power_ops` 请求运行时执行。
 请求失败时恢复页面并提供重试入口。
 
-`keymap` 从 v1 迁移到 v2 时，仅将 POWER 长按的 `NONE` 替换为 `POWER_MENU`。
+Mosaico 的 `keymap` 从 v1 或 v2 迁移到 v3 时保留 AI 绑定，用 BOOT 默认值初始化闲置的 POWER 行。v3 中显式选择的 `NONE` 会保留。
+S3 和 P4 从 v1 迁移时，仅将 POWER 长按的 `NONE` 替换为 `POWER_MENU`。
 v2 中用户显式选择的 `NONE` 会保留。绑定保存在 `keymap` 这一带版本的 NVS blob 中，由
 `app_manager_factory_reset_persisted_state()` 擦除；版本、长度或动作字节非法时恢复默认
 值，已知动作但当前构建缺少对应可选音频回调时按 `NONE` 加载。公共接口为

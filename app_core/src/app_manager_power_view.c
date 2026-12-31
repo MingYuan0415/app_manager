@@ -104,7 +104,7 @@ static void _power_view_icon(lv_obj_t *parent, bool restart, uint32_t color)
     }
 }
 
-void app_manager_power_view_choices(lv_obj_t *parent, bool can_off, bool held,
+void app_manager_power_view_choices(lv_obj_t *parent, bool can_off, app_manager_key_t held_key,
                                     lv_event_cb_t callback)
 {
     lv_obj_t *stage = _power_view_stage(parent);
@@ -114,6 +114,7 @@ void app_manager_power_view_choices(lv_obj_t *parent, bool can_off, bool held,
     lv_obj_t *row = _power_view_box(stage, LV_FLEX_FLOW_ROW);
     lv_obj_set_style_pad_top(row, 14, 0);
     lv_obj_set_style_pad_column(row, 28, 0);
+    const bool held = held_key != APP_MANAGER_KEY_COUNT;
     const char *names[2] = {"关机", "重启"};
     const uint32_t colors[2] = {APP_THEME_COLOR_CORAL, APP_THEME_COLOR_AZURE};
     for (int i = 0; i < 2; ++i)
@@ -135,7 +136,15 @@ void app_manager_power_view_choices(lv_obj_t *parent, bool can_off, bool held,
 
     /* Reserve a fixed line so releasing the key never moves the targets. */
     const app_manager_device_info_t *device = app_manager_get_device_info();
-    const char *release = device && device->ai_key ? "请松开 AI 键" : "请松开电源键";
+    const char *release;
+    if (device && device->ai_key)
+    {
+        release = held_key == APP_MANAGER_KEY_HOME ? "请松开 AI 键" : "请松开 BOOT 键";
+    }
+    else
+    {
+        release = held_key == APP_MANAGER_KEY_HOME ? "请松开主页键" : "请松开电源键";
+    }
     const char *hint = held ? release : (can_off ? "" : "关机不可用");
     lv_obj_t *hint_label = _power_view_label(stage, hint, APP_THEME_FONT_SMALL,
         held ? APP_THEME_COLOR_AMBER : APP_THEME_COLOR_INK_FAINT);

@@ -636,7 +636,7 @@ typedef struct app_manager_device_info
     const char *panel;    /**< Display description, for example "320 x 480 IPS". */
     const char *platform; /**< Platform description, for example "ESP32-P4". */
     bool internal_storage; /**< The file volume is board NAND. */
-    bool ai_key;           /**< AI is the sole software key. POWER is hardware-only. */
+    bool ai_key;           /**< AI and BOOT provide logical HOME and POWER. */
 } app_manager_device_info_t;
 
 /** @brief LVGL user flag for controls that handle or suppress their own feedback. */

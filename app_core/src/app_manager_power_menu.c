@@ -31,11 +31,11 @@ static lv_obj_t *s_root;
 static lv_timer_t *s_poll;
 static power_menu_state_t s_state;
 static app_manager_power_action_t s_action;
-static bool s_held;
+static app_manager_key_t s_held_key;
 static bool s_saving;
 static uint32_t s_transition_tick;
 static atomic_bool s_visible;
-static atomic_bool s_power_down;
+static atomic_uint s_keys_down;
 static atomic_bool s_cancel;
 static atomic_bool s_key_owned[APP_MANAGER_KEY_COUNT];
 
@@ -48,18 +48,16 @@ bool app_manager_power_menu_is_visible(void)
 
 bool app_manager_power_menu_handle_key(app_manager_key_t key, app_manager_key_event_t event)
 {
-    const app_manager_device_info_t *device = app_manager_get_device_info();
-    const app_manager_key_t menu_key = device && device->ai_key ?
-                                       APP_MANAGER_KEY_HOME : APP_MANAGER_KEY_POWER;
-    if (key == menu_key &&
-            (event == APP_MANAGER_KEY_EVENT_DOWN || event == APP_MANAGER_KEY_EVENT_UP))
-    {
-        atomic_store(&s_power_down, event == APP_MANAGER_KEY_EVENT_DOWN);
-    }
     const bool visible = atomic_load(&s_visible);
+    const unsigned bit = 1U << key;
     if (event == APP_MANAGER_KEY_EVENT_DOWN)
     {
+        atomic_fetch_or(&s_keys_down, bit);
         atomic_store(&s_key_owned[key], visible);
+    }
+    else if (event == APP_MANAGER_KEY_EVENT_UP)
+    {
+        atomic_fetch_and(&s_keys_down, ~bit);
     }
     /* A key pressed during the exit fade still owns its trailing click. */
     const bool owned = atomic_load(&s_key_owned[key]);
@@ -98,7 +96,7 @@ void app_manager_power_menu_init(const app_manager_power_ops_t *ops, lv_indev_t 
 void app_manager_power_menu_deinit(void)
 {
     _power_menu_delete();
-    atomic_store(&s_power_down, false);
+    atomic_store(&s_keys_down, 0U);
     atomic_store(&s_key_owned[APP_MANAGER_KEY_HOME], false);
     atomic_store(&s_key_owned[APP_MANAGER_KEY_POWER], false);
     s_touch = NULL;
@@ -118,10 +116,20 @@ static void _power_menu_close(void)
 static void _power_menu_choices(void)
 {
     s_state = MENU_CHOICES;
-    s_held = atomic_load(&s_power_down);
+    /* The opening key may already be up by the time navigation runs. */
+    const unsigned down = atomic_load(&s_keys_down);
+    s_held_key = APP_MANAGER_KEY_COUNT;
+    for (unsigned key = 0; key < APP_MANAGER_KEY_COUNT; ++key)
+    {
+        if (down & (1U << key))
+        {
+            s_held_key = (app_manager_key_t)key;
+            break;
+        }
+    }
     lv_obj_clean(s_root);
     app_manager_power_view_choices(s_root, s_ops.can_power_off != NULL && s_ops.can_power_off(),
-                                   s_held, _power_menu_event);
+                                   s_held_key, _power_menu_event);
 }
 
 static void _power_menu_error(const char *message)
@@ -197,7 +205,7 @@ static void _power_menu_execute(void)
 static void _power_menu_event(lv_event_t *event)
 {
     if (s_state == MENU_CLOSING || s_state == MENU_PREPARING ||
-            s_state == MENU_EXECUTING || atomic_load(&s_power_down))
+            s_state == MENU_EXECUTING || atomic_load(&s_keys_down))
     {
         return;
     }
@@ -287,7 +295,8 @@ static void _power_menu_poll(lv_timer_t *timer)
     {
         _power_menu_close();
     }
-    else if (s_state == MENU_CHOICES && s_held && !atomic_load(&s_power_down))
+    else if (s_state == MENU_CHOICES && s_held_key != APP_MANAGER_KEY_COUNT &&
+             !(atomic_load(&s_keys_down) & (1U << s_held_key)))
     {
         _power_menu_choices();
     }

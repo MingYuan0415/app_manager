@@ -905,16 +905,17 @@ Each logical key (`APP_MANAGER_KEY_HOME`, `APP_MANAGER_KEY_POWER`) has a
 single-click, double-click and long-press binding selected from
 `app_manager_key_action_t`: `NONE`, `HOME_DEFAULT`, `BACK`, `CONTROL_CENTER`,
 `TASK_SWITCHER`, `SCREEN_TOGGLE`, `BRIGHTNESS_UP`, `BRIGHTNESS_DOWN`,
-`VOLUME_UP`, `VOLUME_DOWN`, `MUTE_TOGGLE` and `POWER_MENU`. On two-key
-products HOME defaults to `HOME_DEFAULT`, `TASK_SWITCHER` and `NONE`
+`VOLUME_UP`, `VOLUME_DOWN`, `MUTE_TOGGLE` and `POWER_MENU`. On S3 and P4,
+HOME defaults to `HOME_DEFAULT`, `TASK_SWITCHER` and `NONE`
 for single, double and long presses. POWER defaults to `SCREEN_TOGGLE`,
 `NONE` and `POWER_MENU`, respectively.
 
 Mosaico maps the AI key to logical HOME. Its single, double and long
 presses default to `HOME_DEFAULT`, `TASK_SWITCHER` and `POWER_MENU`.
-The first AI press after screen off only wakes the display. Hardware
-POWER is excluded from key bindings and injection. The product supports
-CPU standby. Background wakes return to screen-off and restart the standby
+BOOT maps to logical POWER and defaults to `SCREEN_TOGGLE` on single click
+and `NONE` on double click and long press. A press on either key wakes the
+display and consumes the wake click. Hardware controls the physical POWER
+button. The product supports CPU standby. Background wakes return to screen-off and restart the standby
 delay. A confirmed wrist raise wakes the display when enabled.
 
 `HOME_DEFAULT` is the contextual HOME single action: when the task switcher is visible it submits
@@ -931,14 +932,17 @@ nothing while a page modal sheet is active, never leaves Home's root page into
 App history, and otherwise submits `APP_MANAGER_NAV_OP_BACK` for the current
 App. Key actions are suppressed during an exclusive first-run flow.
 
-The power menu takes over the Sys Layer and holds the display awake. A short
+The power menu takes over the Sys Layer and holds the display awake. It names
+the held key and enables the choices after release. A short
 HOME or POWER click dismisses it before execution. Selecting “关机” or “重启”
 opens a confirmation. Confirmation pauses the foreground page with normal
 save checks, drains queued app-control settings and calls the runtime through
 `power_ops`. A failed request restores the page and offers retry.
 
-Keymap migration from v1 to v2 replaces only a `NONE` binding on POWER long
-press with `POWER_MENU`. Explicit v2 `NONE` bindings survive subsequent boots.
+On Mosaico, migrating v1 or v2 to v3 preserves AI bindings and initializes the
+unused POWER row with BOOT defaults. Explicit v3 `NONE` bindings persist.
+On S3 and P4, v1 migration replaces POWER long press `NONE` with `POWER_MENU`.
+Explicit v2 bindings persist.
 Bindings live in one versioned NVS blob under `keymap`, cleared by
 `app_manager_factory_reset_persisted_state()`; an invalid version, size or
 action byte restores defaults, and a known action whose optional audio

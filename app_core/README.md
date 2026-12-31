@@ -109,8 +109,9 @@ diagnostics API.
 
 Mosaico maps AI to logical HOME. Its default actions are the contextual
 `HOME_DEFAULT` on a click, the task switcher on a double click and the
-power menu on a long press. The first AI press after screen off only wakes
-the display. Hardware POWER is excluded from key bindings and injection.
+power menu on a long press. BOOT maps to logical POWER and defaults to a single click
+to toggle the screen. The first click on either key after screen off only
+wakes the display. Hardware POWER is excluded from bindings and injection.
 The background-wake notification completes a standby cycle without
 lighting the display. Mosaico supports standby.
 

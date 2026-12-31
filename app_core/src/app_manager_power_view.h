@@ -7,6 +7,7 @@
 
 #include <stdbool.h>
 #include "lvgl.h"
+#include "app_manager_types.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -26,10 +27,10 @@ enum
  * @brief Render the main power choices.
  * @param parent full-screen container owned and cleared by the caller.
  * @param can_off whether power-off is currently allowed.
- * @param held whether the power key is still held.
+ * @param held_key pressed key or APP_MANAGER_KEY_COUNT after release.
  * @param callback receives LV_EVENT_CLICKED with user_data (uintptr_t) action.
  */
-void app_manager_power_view_choices(lv_obj_t *parent, bool can_off, bool held,
+void app_manager_power_view_choices(lv_obj_t *parent, bool can_off, app_manager_key_t held_key,
                                     lv_event_cb_t callback);
 
 /**
