@@ -3,6 +3,7 @@
 
 #include "app_manager.h"
 #include "app_manager_control_center.h"
+#include "app_manager_display_geometry.h"
 #include "app_manager_lifecycle.h"
 #include "app_manager_lifecycle_internal.h"
 #include "app_manager_memory.h"
@@ -677,8 +678,12 @@ static void _switcher_build_surface(void)
     lv_obj_t *viewport = _switcher_box(root, 0, LV_FLEX_FLOW_COLUMN);
     s_switcher.viewport = viewport;
     lv_obj_set_flex_grow(viewport, 1);
-    lv_obj_set_style_pad_hor(viewport, TS_MARGIN, 0);
-    lv_obj_set_style_pad_ver(viewport, TS_GAP, 0);
+    app_manager_display_safe_inset_t safe;
+    app_manager_display_get_safe_inset(&safe);
+    const int32_t horizontal = TS_MARGIN > safe.left ? TS_MARGIN : safe.left;
+    const int32_t vertical = TS_GAP > safe.top ? TS_GAP : safe.top;
+    lv_obj_set_style_pad_hor(viewport, horizontal, 0);
+    lv_obj_set_style_pad_ver(viewport, vertical, 0);
     lv_obj_set_clickable(viewport, true);
     lv_obj_set_scroll_elastic(viewport, false);
     lv_obj_set_scroll_momentum(viewport, false);

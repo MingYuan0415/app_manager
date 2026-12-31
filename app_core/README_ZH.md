@@ -55,6 +55,8 @@ Mosaico 的 AI 键映射到逻辑 HOME。单击执行与当前页面相关的 `H
 启用 TE 时，若板级驱动提供 `wait_for_window` 回调，适配器保留局部刷新，
 在提交每个区域前调用该回调。回调为空时，适配器使用整帧同步。
 
+`app_manager_display_get_safe_inset()` 将板级发光区域轮廓转换为可见内容与输入边界的边缘留白。它按最大名义圆角加公差，使矩形内容区保持在轮廓内。这些留白是下限，与已有页边距取较大值而非叠加；矩形屏幕返回零。背景仍可覆盖整个显示区域。
+
 ## 测试边界
 
 - `tests/host`（见其 README）覆盖 registry、nav model、navigation gateway、lifecycle、mailbox、PM 与 adapter；presentation 转场由 `tests/integration` 覆盖。

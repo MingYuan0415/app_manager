@@ -14,6 +14,7 @@
 #include "app_manager_back_gesture.h"
 #include "app_manager_control_center.h"
 #include "app_manager_control_detail.h"
+#include "app_manager_display_geometry.h"
 #include "app_manager_lifecycle.h"
 #include "app_manager_mailbox.h"
 #include "app_manager_memory.h"
@@ -1158,14 +1159,24 @@ static void _cc_build_actions(lv_obj_t *page)
     }
 }
 
+static int32_t _cc_inset(int32_t preferred, int32_t required)
+{
+    return preferred > required ? preferred : required;
+}
+
 static void _cc_build_page(void)
 {
-    const int32_t height = s_cc.height - CC_CONTENT_INSET - CC_DISMISS_STRIP_H;
+    app_manager_display_safe_inset_t safe;
+    app_manager_display_get_safe_inset(&safe);
+    const int32_t side = _cc_inset(CC_CONTENT_INSET,
+                                   safe.left > safe.right ? safe.left : safe.right);
+    const int32_t top = _cc_inset(CC_CONTENT_INSET, safe.top);
+    const int32_t height = s_cc.height - top - CC_DISMISS_STRIP_H;
     lv_obj_t *panel = lv_obj_create(s_cc.sheet);
     s_cc.panel = panel;
     lv_obj_remove_style_all(panel);
-    lv_obj_set_pos(panel, CC_CONTENT_INSET, CC_CONTENT_INSET);
-    lv_obj_set_size(panel, s_cc.width - 2 * CC_CONTENT_INSET, height);
+    lv_obj_set_pos(panel, side, top);
+    lv_obj_set_size(panel, s_cc.width - 2 * side, height);
     lv_obj_set_scroll_elastic(panel, false);
     lv_obj_set_scroll_chain(panel, false);
     lv_obj_add_event_cb(panel, _cc_update_scroll_hint, LV_EVENT_SCROLL_END, NULL);

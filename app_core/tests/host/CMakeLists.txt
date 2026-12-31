@@ -250,3 +250,20 @@ add_display_diagnostics_test(display_diagnostics_os_none
     test_display_diagnostics_os_none 1 1 1 1 lvgl 1)
 add_display_diagnostics_test(display_diagnostics_os_none_undefined_draw_units
     test_display_diagnostics_os_none_undefined_draw_units undefined 1 1 1 lvgl 1)
+
+add_executable(test_display_geometry
+    test_display_geometry.c
+    "${APP_CORE_DIR}/src/app_manager_display_geometry.c"
+)
+target_include_directories(test_display_geometry BEFORE PRIVATE
+    "${CMAKE_CURRENT_LIST_DIR}/fakes/display"
+)
+target_include_directories(test_display_geometry PRIVATE
+    "${APP_CORE_DIR}/include"
+)
+target_compile_features(test_display_geometry PRIVATE c_std_11)
+target_compile_options(test_display_geometry PRIVATE
+    -Wall -Wextra -Werror -Wpedantic -UNDEBUG
+)
+target_link_libraries(test_display_geometry PRIVATE m)
+add_test(NAME display_geometry COMMAND test_display_geometry)

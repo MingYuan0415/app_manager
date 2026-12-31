@@ -20,6 +20,7 @@ idf_component_register(
          "src/app_manager_control_detail.c"
          "src/app_manager_charging.c"
          "src/app_manager_display_diagnostics.c"
+         "src/app_manager_display_geometry.c"
          "src/app_manager_mtfont.c"
          "src/app_manager_lvgl_adapter.c"
     INCLUDE_DIRS "include"

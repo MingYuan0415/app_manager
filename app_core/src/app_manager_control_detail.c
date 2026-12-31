@@ -4,6 +4,7 @@
 #include "app_manager_back_gesture.h"
 #include "app_manager_display.h"
 #include "app_manager_control_center.h"
+#include "app_manager_display_geometry.h"
 #include "app_manager_keymap.h"
 #include "app_manager_navigation.h"
 #include "app_theme_colors.h"
@@ -658,6 +659,14 @@ esp_err_t app_manager_control_detail_show(lv_obj_t *parent,
     s_detail.displayed = UINT8_MAX;
     lv_obj_remove_style_all(root);
     lv_obj_set_size(root, width, height);
+    app_manager_display_safe_inset_t safe;
+    app_manager_display_get_safe_inset(&safe);
+    lv_obj_set_style_pad_left(root, safe.left, 0);
+    lv_obj_set_style_pad_right(root, safe.right, 0);
+    lv_obj_set_style_pad_top(root, safe.top, 0);
+    lv_obj_set_style_pad_bottom(root, safe.bottom, 0);
+    const int32_t inner_width = width - safe.left - safe.right;
+    const int32_t inner_height = height - safe.top - safe.bottom;
     lv_obj_set_scrollable(root, false);
     lv_obj_set_clickable(root, true);
     lv_obj_set_style_bg_opa(root, LV_OPA_COVER, 0);
@@ -676,11 +685,11 @@ esp_err_t app_manager_control_detail_show(lv_obj_t *parent,
     lv_obj_align(s_detail.hint, LV_ALIGN_BOTTOM_MID, 0, 0 - (height * 7 / 100 - 12));
     if (level)
     {
-        _detail_build_level(width, height);
+        _detail_build_level(inner_width, inner_height);
     }
     else
     {
-        _detail_build_action(width, height);
+        _detail_build_action(inner_width, inner_height);
     }
     if (task != APP_CONTROL_DETAIL_OFF && task != APP_CONTROL_DETAIL_STANDBY)
     {

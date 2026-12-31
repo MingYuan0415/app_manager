@@ -121,6 +121,13 @@ screen. With TE enabled and a `wait_for_window` callback, partial refresh is
 preserved and the port waits just before panel submission. With TE enabled and
 a NULL callback, the adapter's full-frame path is used.
 
+`app_manager_display_get_safe_inset()` turns the board's lit-area outline into
+edge clearances for visible content and input bounds. It uses the largest
+nominal corner radius plus its tolerance to keep a rectangular content area
+inside the outline. These clearances are minimums that combine with existing
+margins, not extra padding; an unrounded display returns zero. Backgrounds may
+still cover the full display.
+
 ## Test Boundary
 
 - `tests/host` (see its README) covers the registry, nav model, navigation

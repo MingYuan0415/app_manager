@@ -8,6 +8,7 @@
 #include "app_manager_task_switcher.h"
 #include "app_manager.h"
 #include "app_manager_charging.h"
+#include "app_manager_display_geometry.h"
 #include "app_manager_mailbox.h"
 #include "app_theme_colors.h"
 
@@ -161,8 +162,12 @@ static void _charging_notice_tick(lv_timer_t *timer)
         return;
     }
     lv_obj_remove_style_all(notice);
-    lv_obj_set_size(notice, lv_display_get_horizontal_resolution(display) - 32, 76);
-    lv_obj_align(notice, LV_ALIGN_TOP_MID, 0, 2);
+    app_manager_display_safe_inset_t safe;
+    app_manager_display_get_safe_inset(&safe);
+    const int32_t side = safe.left > 16 ? safe.left : 16;
+    const int32_t top = safe.top > 2 ? safe.top : 2;
+    lv_obj_set_size(notice, lv_display_get_horizontal_resolution(display) - 2 * side, 76);
+    lv_obj_align(notice, LV_ALIGN_TOP_MID, 0, top);
     lv_obj_set_scrollable(notice, false);
     lv_obj_set_clickable(notice, true);
     lv_obj_set_style_radius(notice, 24, 0);
