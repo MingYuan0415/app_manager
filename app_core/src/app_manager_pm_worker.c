@@ -585,10 +585,13 @@ static void _control_poll_pm(void)
         {
             return;
         }
-        if ((s_standby_now_requested || standby >= 0) &&
-                (s_standby_now_requested ||
-                 (now - s_screen_off_us) / 1000 >= standby) &&
-                s_standby_ops.request_standby != NULL)
+        const bool due = s_standby_now_requested ||
+                         (standby >= 0 && (now - s_screen_off_us) / 1000 >= standby);
+        if (s_pm_callbacks.idle)
+        {
+            s_pm_callbacks.idle(due && app_manager_control_screen_is_canonical_sleep());
+        }
+        if (due && s_standby_ops.request_standby != NULL)
         {
             if (s_standby_ops.is_standby_allowed != NULL &&
                     !s_standby_ops.is_standby_allowed())

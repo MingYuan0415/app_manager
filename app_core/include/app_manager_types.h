@@ -586,6 +586,7 @@ typedef struct app_manager_pm_callbacks
     void (*state_changed)(app_manager_pm_state_t state, bool wrist_wake); /**< Display/standby transition. */
     bool (*take_motion)(bool screen_off); /**< Take a wrist raise when off, or a flip when on. */
     bool (*saving)(void); /**< Optional, lock-free read of the battery saver preference. */
+    void (*idle)(bool due); /**< Reconcile screen-off idle policy, false before hardware restore. */
 } app_manager_pm_callbacks_t;
 
 /** @brief A non-modal battery reminder, consumed only after it is visible. */

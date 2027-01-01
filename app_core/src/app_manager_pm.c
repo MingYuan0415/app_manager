@@ -454,6 +454,10 @@ esp_err_t app_manager_control_suspend_hardware(void)
 
 esp_err_t app_manager_control_finish_standby(void)
 {
+    if (s_state == APP_MANAGER_PM_SCREEN_OFF && s_pm_callbacks.idle)
+    {
+        s_pm_callbacks.idle(false);
+    }
     if (s_state == APP_MANAGER_PM_STANDBY_PREPARING)
     {
         app_manager_control_standby_generation_abort();
