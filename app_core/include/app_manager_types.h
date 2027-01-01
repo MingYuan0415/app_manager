@@ -580,13 +580,21 @@ typedef enum
     APP_MANAGER_PM_STANDBY, /**< Light sleep committed. */
 } app_manager_pm_state_t;
 
+/** @brief Screen-off policy requested by the control task. */
+typedef enum
+{
+    APP_MANAGER_IDLE_EXIT,   /**< Keep interactive resources ready. */
+    APP_MANAGER_IDLE_TIMED,  /**< The screen-off delay expired. */
+    APP_MANAGER_IDLE_MANUAL, /**< The user requested immediate standby. */
+} app_manager_idle_request_t;
+
 /** @brief Optional service integration, called from the control task outside the state lock. */
 typedef struct app_manager_pm_callbacks
 {
     void (*state_changed)(app_manager_pm_state_t state, bool wrist_wake); /**< Display/standby transition. */
     bool (*take_motion)(bool screen_off); /**< Take a wrist raise when off, or a flip when on. */
     bool (*saving)(void); /**< Optional, lock-free read of the battery saver preference. */
-    void (*idle)(bool due); /**< Reconcile screen-off idle policy, false before hardware restore. */
+    esp_err_t (*idle)(app_manager_idle_request_t request); /**< Restore interactive resources before resuming hardware. */
 } app_manager_pm_callbacks_t;
 
 /** @brief A non-modal battery reminder, consumed only after it is visible. */

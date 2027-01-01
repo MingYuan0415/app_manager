@@ -37,6 +37,7 @@ typedef struct page_state
     const char *app_id;
     unsigned messages[APP_MANAGER_MSG_COUNT];
     unsigned pause_failures;
+    bool retain_on_pause;
     unsigned stop_failures;
     bool mounted;
     bool lifecycle_active;
@@ -436,6 +437,10 @@ static esp_err_t _ops_pause(const app_manager_page_context_t *context)
     uint8_t *memory = context->state;
     assert(context->screen == state->last_screen);
     assert(memory != NULL && memory[1] == 0x5AU);
+    if (state->retain_on_pause)
+    {
+        app_manager_this_page_require_retention();
+    }
     if (state->pause_failures > 0U)
     {
         state->pause_failures--;
@@ -2071,6 +2076,27 @@ static void _test_validation_and_final_exit(void)
     assert(s_presentation.active == &s_presentation.neutral);
 }
 
+static void _test_screen_pause_retention(void)
+{
+    nav_call_t call = _request(APP_MANAGER_NAV_OP_RUN, "c", NULL);
+    assert(_navigate(&call) == ESP_OK);
+    assert(!app_manager_pm_can_deep_sleep());
+    s_c_root.retain_on_pause = true;
+    assert(app_manager_ui_call(_screen_pause_on_ui, NULL, TEST_TIMEOUT_MS) == ESP_OK);
+    assert(!app_manager_pm_can_deep_sleep());
+    assert(!s_c_root.mounted);
+    assert(app_manager_ui_call(_screen_pause_on_ui, NULL, TEST_TIMEOUT_MS) == ESP_OK);
+    assert(!app_manager_pm_can_deep_sleep());
+    assert(app_manager_ui_call(_screen_resume_on_ui, NULL, TEST_TIMEOUT_MS) == ESP_OK);
+    s_c_root.retain_on_pause = false;
+    assert(app_manager_ui_call(_screen_pause_on_ui, NULL, TEST_TIMEOUT_MS) == ESP_OK);
+    assert(app_manager_pm_can_deep_sleep());
+    assert(app_manager_ui_call(_screen_resume_on_ui, NULL, TEST_TIMEOUT_MS) == ESP_OK);
+    assert(!app_manager_pm_can_deep_sleep());
+    call = _request(APP_MANAGER_NAV_OP_EXIT, "c", NULL);
+    assert(_navigate(&call) == ESP_OK);
+}
+
 static void _test_ops_pause_cleanup_retry(void)
 {
     nav_call_t call = _request(APP_MANAGER_NAV_OP_RUN, "c", NULL);
@@ -2674,6 +2700,7 @@ int main(void)
     _test_stop_rollback_load_failure_suspend_cleanup();
     _test_screen_suspend_and_delete_retry();
     _test_validation_and_final_exit();
+    _test_screen_pause_retention();
     _test_ops_pause_cleanup_retry();
     _test_empty_ops_are_noop();
     _test_open_page_root_policy();

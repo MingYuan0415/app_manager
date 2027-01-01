@@ -681,7 +681,11 @@ esp_err_t app_manager_control_deinit(void)
     }
     if (s_pm_callbacks.idle)
     {
-        s_pm_callbacks.idle(false);
+        result = s_pm_callbacks.idle(APP_MANAGER_IDLE_EXIT);
+        if (result != ESP_OK)
+        {
+            goto exit;
+        }
     }
     _control_release_primitives();
     _control_clear_runtime();

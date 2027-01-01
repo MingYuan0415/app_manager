@@ -456,7 +456,7 @@ esp_err_t app_manager_control_finish_standby(void)
 {
     if (s_state == APP_MANAGER_PM_SCREEN_OFF && s_pm_callbacks.idle)
     {
-        s_pm_callbacks.idle(false);
+        return s_pm_callbacks.idle(APP_MANAGER_IDLE_EXIT);
     }
     if (s_state == APP_MANAGER_PM_STANDBY_PREPARING)
     {

@@ -589,7 +589,15 @@ static void _control_poll_pm(void)
                          (standby >= 0 && (now - s_screen_off_us) / 1000 >= standby);
         if (s_pm_callbacks.idle)
         {
-            s_pm_callbacks.idle(due && app_manager_control_screen_is_canonical_sleep());
+            app_manager_idle_request_t request = APP_MANAGER_IDLE_EXIT;
+            if (due && app_manager_control_screen_is_canonical_sleep())
+            {
+                request = s_standby_now_requested ? APP_MANAGER_IDLE_MANUAL : APP_MANAGER_IDLE_TIMED;
+            }
+            if (s_pm_callbacks.idle(request) != ESP_OK)
+            {
+                return;
+            }
         }
         if (due && s_standby_ops.request_standby != NULL)
         {

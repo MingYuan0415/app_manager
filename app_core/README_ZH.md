@@ -20,7 +20,8 @@
 - `app_manager_level_editor_open_async()` 在当前界面上打开系统音量或亮度调节页。返回时回到原入口。
 - 页面上下文访问器：`app_manager_this_page_memory()` / `app_manager_this_page_userdata()` / `app_manager_this_page_screen()` / `app_manager_this_page_arguments()` / `app_manager_this_page_report_cleanup_error()`。
 - Screen 控制：`app_manager_screen_suspend()` / `app_manager_screen_resume()` / `app_manager_screen_is_suspended()`、`app_manager_display_commit_initial()`、`app_manager_startup_commit()`、`app_manager_screen_set_brightness()` / `app_manager_screen_set_brightness_temp()` / `app_manager_screen_get_brightness()`、`app_manager_factory_reset_persisted_state()`。
-- 输入与 PM：`app_manager_input_inject()`，以及 `app_manager_pm_*` 请求、通知（含后台唤醒）、状态、超时/待机延迟、待机能力查询与 standby commit 钩子。
+- 输入与 PM：`app_manager_input_inject()`，以及 `app_manager_pm_*` 请求、通知（含后台唤醒）、状态、超时/待机延迟、待机能力查询与 standby commit 钩子。控制任务通过 `pm_callbacks.idle` 传递定时待机、手动待机或退出请求，退出成功后才恢复显示。
+- 熄屏挂起时，Page 可在 `ONPAUSE` 中调用 `app_manager_this_page_require_retention()` 保留内存状态。只有本次挂起已完成且没有保留请求时，`app_manager_pm_can_deep_sleep()` 才返回真。
 - `app_manager_config_t` 可用 `battery_ops` 报告已提交的前台应用变化并获取缓存的提醒和充电时间估计。
   电量计参数未匹配时，充电页提示「电量仅供参考」并隐藏预计充满时间。
   亮屏时可显示最长 4 秒的非模态提醒，点击进入 `settings/battery`。

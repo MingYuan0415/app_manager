@@ -514,6 +514,12 @@ static esp_err_t _key_set_mute_alt(bool muted)
     return ESP_OK;
 }
 
+static esp_err_t _pm_idle(app_manager_idle_request_t request)
+{
+    (void)request;
+    return ESP_OK;
+}
+
 static app_manager_config_t _make_config(void)
 {
     app_manager_config_t config =
@@ -1891,6 +1897,9 @@ static void _test_invalid_config_and_ready_state(void)
     config.control_center_ops.get_mute = _key_get_mute;
     CHECK(app_manager_init(&config) == ESP_ERR_INVALID_STATE);
     config.control_center_ops.get_mute = NULL;
+    config.pm_callbacks.idle = _pm_idle;
+    CHECK(app_manager_init(&config) == ESP_ERR_INVALID_STATE);
+    config.pm_callbacks.idle = NULL;
     CHECK(app_manager_init(&config) == ESP_OK);
     CHECK(app_manager_deinit() == ESP_OK);
     _check_clean_state();

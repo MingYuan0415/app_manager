@@ -1263,6 +1263,7 @@ static bool _app_adapter_config_equal(const app_manager_config_t *config)
            config->pm_callbacks.saving == active->pm_callbacks.saving &&
            config->pm_callbacks.state_changed == active->pm_callbacks.state_changed &&
            config->pm_callbacks.take_motion == active->pm_callbacks.take_motion &&
+           config->pm_callbacks.idle == active->pm_callbacks.idle &&
            config->battery_ops.foreground == active->battery_ops.foreground &&
            config->battery_ops.peek == active->battery_ops.peek &&
            config->battery_ops.shown == active->battery_ops.shown &&

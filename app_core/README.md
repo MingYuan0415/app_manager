@@ -57,7 +57,11 @@ Public header `include/app_manager.h` (which also aggregates
 - Input and PM: `app_manager_input_inject()`, plus the `app_manager_pm_*`
   requests, notifications including background wake, state,
   timeout/standby delays, the standby capability query and the standby
-  commit hook.
+  commit hook. The control worker passes timed standby, manual standby or
+  exit to `pm_callbacks.idle`. Display recovery waits for a successful exit.
+- During screen suspension a Page can call `app_manager_this_page_require_retention()`
+  from `ONPAUSE` to preserve volatile state. `app_manager_pm_can_deep_sleep()`
+  requires a completed pause with no such request for that suspension.
 - Optional `battery_ops` in `app_manager_config_t` reports committed foreground
   changes and supplies cached alerts and charging estimates. When the gauge
   profile is unmatched, the charging screen labels the percentage as

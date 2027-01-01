@@ -326,6 +326,13 @@ bool     app_manager_screen_is_suspended(void);
  */
 bool app_manager_navigation_is_suspend_gate_closed(void);
 /**
+ * @brief Keep volatile Page state across this screen suspension.
+ * @note Call during ONPAUSE on the UI worker when an edit could not be saved.
+ */
+void app_manager_this_page_require_retention(void);
+/** @brief True only after screen pause completes with no retention request. */
+bool app_manager_pm_can_deep_sleep(void);
+/**
  * @brief Fence the initial active screen, then enable the panel and touch IRQ.
  * @return ESP_OK when the first visible frame commits, otherwise an ESP-IDF error.
  */

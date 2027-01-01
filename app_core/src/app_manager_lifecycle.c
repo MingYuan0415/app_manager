@@ -100,6 +100,7 @@ static atomic_bool s_transitioning;
 static atomic_int s_screen_phase = LIFECYCLE_SCREEN_CLOSED;
 static atomic_uint s_screen_accesses;
 static atomic_uint s_paused_running_apps;
+static atomic_bool s_retention_required;
 static atomic_bool s_active_home_valid;
 static atomic_bool s_active_is_home;
 static atomic_bool s_active_home_root;
@@ -2706,6 +2707,21 @@ bool app_manager_lifecycle_screen_running_snapshot(uint32_t *count)
     return available;
 }
 
+void app_manager_this_page_require_retention(void)
+{
+    if (s_handler_message == APP_MANAGER_MSG_ONPAUSE &&
+            atomic_load(&s_screen_phase) == LIFECYCLE_SCREEN_PAUSING)
+    {
+        atomic_store(&s_retention_required, true);
+    }
+}
+
+bool app_manager_pm_can_deep_sleep(void)
+{
+    return atomic_load(&s_screen_phase) == LIFECYCLE_SCREEN_PAUSED &&
+           !atomic_load(&s_retention_required);
+}
+
 esp_err_t app_manager_lifecycle_screen_pause(void)
 {
     esp_err_t result = ESP_ERR_INVALID_STATE;
@@ -2741,6 +2757,7 @@ esp_err_t app_manager_lifecycle_screen_pause(void)
     {
         return ESP_ERR_INVALID_STATE;
     }
+    atomic_store(&s_retention_required, false);
     result = _lifecycle_pause_page(page);
     if (result != ESP_OK)
     {

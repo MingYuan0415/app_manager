@@ -36,6 +36,9 @@ static atomic_int s_brightness_restore_count;
 static atomic_int s_standby_request_count;
 static atomic_int s_standby_cancel_count;
 static atomic_bool s_standby_allowed;
+static atomic_int s_idle_request;
+static atomic_bool s_block_idle_exit;
+static atomic_int s_idle_exit_failures;
 static atomic_int s_standby_cancel_result;
 static bool s_charging_key_owned;
 static atomic_int s_ui_post_count;
@@ -614,6 +617,17 @@ static esp_err_t _input_unregister(void)
     return ESP_OK;
 }
 
+static esp_err_t _idle(app_manager_idle_request_t request)
+{
+    atomic_store(&s_idle_request, request);
+    if (request == APP_MANAGER_IDLE_EXIT && atomic_load(&s_block_idle_exit))
+    {
+        atomic_fetch_add(&s_idle_exit_failures, 1);
+        return ESP_FAIL;
+    }
+    return ESP_OK;
+}
+
 static esp_err_t _standby_request(void)
 {
     atomic_fetch_add(&s_standby_request_count, 1);
@@ -1142,6 +1156,7 @@ int main(void)
             .cancel_standby = _standby_cancel,
             .is_standby_allowed = _standby_is_allowed,
         },
+        .pm_callbacks.idle = _idle,
         .standby_supported = true,
         .control_task_priority = 5U,
     };
@@ -1264,6 +1279,7 @@ int main(void)
            standby_generation_before_gate);
     atomic_store(&s_standby_allowed, true);
     wait_for_state(APP_MANAGER_PM_STANDBY_PREPARING);
+    assert(atomic_load(&s_idle_request) == APP_MANAGER_IDLE_TIMED);
     assert(app_manager_screen_is_suspended());
     const uint32_t standby_epoch =
         app_manager_control_standby_generation_for_test();
@@ -1893,6 +1909,7 @@ int main(void)
     assert(atomic_load(&s_screen_resume_count) == before_background_resume);
     assert(app_manager_pm_request_standby() == ESP_OK);
     wait_for_state(APP_MANAGER_PM_STANDBY_PREPARING);
+    assert(atomic_load(&s_idle_request) == APP_MANAGER_IDLE_MANUAL);
     assert(app_manager_pm_standby_commit_guard(second_system_generation + 1, NULL));
     app_manager_pm_standby_commit_callback(second_system_generation + 1, NULL);
     wait_for_state(APP_MANAGER_PM_STANDBY);
@@ -1906,6 +1923,19 @@ int main(void)
     atomic_store(&s_standby_cancel_result, ESP_OK);
     wait_for_state(APP_MANAGER_PM_ACTIVE);
     assert(atomic_load(&s_screen_resume_count) == before_user_wake_resume + 1);
+
+    /* A key wake must wait for the CPU frequency lock before display DMA resumes. */
+    assert(app_manager_pm_request_screen_off() == ESP_OK);
+    wait_for_state(APP_MANAGER_PM_SCREEN_OFF);
+    const int before_idle_exit = atomic_load(&s_screen_resume_count);
+    atomic_store(&s_block_idle_exit, true);
+    assert(app_manager_pm_notify_system_wake() == ESP_OK);
+    _wait_for_count(&s_idle_exit_failures, 2);
+    assert(app_manager_pm_get_state() == APP_MANAGER_PM_SCREEN_OFF);
+    assert(atomic_load(&s_screen_resume_count) == before_idle_exit);
+    atomic_store(&s_block_idle_exit, false);
+    wait_for_state(APP_MANAGER_PM_ACTIVE);
+    assert(atomic_load(&s_screen_resume_count) == before_idle_exit + 1);
 
     atomic_store(&s_block_screen_suspend, true);
     int blocked_suspend_before = atomic_load(&s_screen_suspend_count);
